@@ -5,14 +5,34 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 
-use tauri::ipc::{CallbackFn, InvokeMessage};
+use tauri::ipc::{CallbackFn, InvokeBody, InvokeMessage};
 use tauri::{Builder, Manager, Runtime};
 
+// Counts terminal output packets sent to the webview. Sampling happens at existing calibration points.
+static SENDS: AtomicU64 = AtomicU64::new(0);
+static BYTES: AtomicU64 = AtomicU64::new(0);
+static FULL_SENDS: AtomicU64 = AtomicU64::new(0);
+static SMALL_SENDS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn sent(bytes: usize) {
+    SENDS.fetch_add(1, Ordering::Relaxed);
+    BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+    if bytes >= 64 * 1024 {
+        FULL_SENDS.fetch_add(1, Ordering::Relaxed);
+    } else if bytes < 1024 {
+        SMALL_SENDS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 struct Trace {
-    clock: Instant,
     channel: AtomicU64,
+    quiet_session: AtomicU64,
+    sequence: AtomicU64,
+    input_index: AtomicU64,
+    ack_calls: AtomicU64,
+    ack_bytes: AtomicU64,
+    lane_bytes: [AtomicU64; 4],
 }
 
 pub(crate) fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
@@ -20,14 +40,19 @@ pub(crate) fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         return builder;
     }
     let trace = Arc::new(Trace {
-        clock: Instant::now(),
         channel: AtomicU64::new(u64::MAX),
+        quiet_session: AtomicU64::new(u64::MAX),
+        sequence: AtomicU64::new(0),
+        input_index: AtomicU64::new(0),
+        ack_calls: AtomicU64::new(0),
+        ack_bytes: AtomicU64::new(0),
+        lane_bytes: Default::default(),
     });
     builder.manage(Arc::clone(&trace)).channel_interceptor(
         move |view, CallbackFn(channel), index, _| {
             if trace.channel.load(Ordering::Relaxed) == u64::from(channel) && view.label() == "main"
             {
-                let native_ms = trace.clock.elapsed().as_secs_f64() * 1000.0;
+                let native_ms = tauminus_pty::bench_probe::elapsed_ms();
                 tracing::debug!(channel, index, native_ms, "bench echo dispatch");
             }
             false
@@ -36,7 +61,49 @@ pub(crate) fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
 }
 
 pub(crate) fn calibrate<R: Runtime>(message: &InvokeMessage<R>) {
-    if message.command() != "session_acknowledge" {
+    let command = message.command();
+    if command != "session_acknowledge" && command != "session_write" {
+        return;
+    }
+    let view = message.webview_ref();
+    if view.label() != "main" {
+        return;
+    }
+    let Some(trace) = view.try_state::<Arc<Trace>>() else {
+        return;
+    };
+    let InvokeBody::Json(payload) = message.payload() else {
+        return;
+    };
+    let Some(id) = payload.get("id").and_then(serde_json::Value::as_u64) else {
+        return;
+    };
+
+    if command == "session_write" {
+        if id == trace.quiet_session.load(Ordering::Relaxed)
+            && let Some(key @ ("X" | "Y")) = payload.get("data").and_then(serde_json::Value::as_str)
+        {
+            let sequence = trace.sequence.load(Ordering::Relaxed);
+            let index = trace.input_index.fetch_add(1, Ordering::Relaxed);
+            let native_ms = tauminus_pty::bench_probe::elapsed_ms();
+            tauminus_pty::bench_probe::begin(sequence, index, key.as_bytes()[0]);
+            tracing::debug!(sequence, index, native_ms, "bench quiet input entered");
+        }
+        return;
+    }
+    let Some(bytes) = payload.get("bytes").and_then(serde_json::Value::as_u64) else {
+        return;
+    };
+    if bytes != 0 {
+        trace.ack_calls.fetch_add(1, Ordering::Relaxed);
+        trace.ack_bytes.fetch_add(bytes, Ordering::Relaxed);
+        if let Some(lane) = id
+            .checked_sub(1)
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| trace.lane_bytes.get(i))
+        {
+            lane.fetch_add(bytes, Ordering::Relaxed);
+        }
         return;
     }
     let Some((channel, sequence)) = message
@@ -48,12 +115,28 @@ pub(crate) fn calibrate<R: Runtime>(message: &InvokeMessage<R>) {
     else {
         return;
     };
-    let view = message.webview();
-    if view.label() == "main"
-        && let Some(trace) = view.try_state::<Arc<Trace>>()
-    {
-        trace.channel.store(u64::from(channel), Ordering::Relaxed);
-        let native_ms = trace.clock.elapsed().as_secs_f64() * 1000.0;
-        tracing::debug!(channel, sequence, native_ms, "bench echo calibration");
-    }
+    trace.channel.store(u64::from(channel), Ordering::Relaxed);
+    trace.quiet_session.store(id, Ordering::Relaxed);
+    trace.sequence.store(u64::from(sequence), Ordering::Relaxed);
+    trace.input_index.store(0, Ordering::Relaxed);
+    let native_ms = tauminus_pty::bench_probe::elapsed_ms();
+    let ack_calls = trace.ack_calls.load(Ordering::Relaxed);
+    let ack_bytes = trace.ack_bytes.load(Ordering::Relaxed);
+    let lane_bytes = trace
+        .lane_bytes
+        .each_ref()
+        .map(|v| v.load(Ordering::Relaxed));
+    tracing::debug!(
+        channel,
+        sequence,
+        native_ms,
+        ack_calls,
+        ack_bytes,
+        ?lane_bytes,
+        output_sends = SENDS.load(Ordering::Relaxed),
+        output_bytes = BYTES.load(Ordering::Relaxed),
+        full_sends = FULL_SENDS.load(Ordering::Relaxed),
+        small_sends = SMALL_SENDS.load(Ordering::Relaxed),
+        "bench echo calibration"
+    );
 }

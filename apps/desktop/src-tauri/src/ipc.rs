@@ -244,7 +244,14 @@ impl std::fmt::Debug for ChannelSink {
 
 impl OutputSink for ChannelSink {
     fn send_output(&self, batch: Vec<u8>) -> Result<(), SinkClosed> {
-        self.output.send(OutputChunk(batch)).map_err(|_| SinkClosed)
+        #[cfg(feature = "bench-terminal-trace")]
+        let len = batch.len();
+        self.output
+            .send(OutputChunk(batch))
+            .map_err(|_| SinkClosed)?;
+        #[cfg(feature = "bench-terminal-trace")]
+        crate::bench_echo::sent(len);
+        Ok(())
     }
 
     fn send_exit(&self, code: Option<u32>) {
