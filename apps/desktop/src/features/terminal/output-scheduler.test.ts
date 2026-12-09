@@ -93,6 +93,45 @@ describe("OutputScheduler", () => {
     expect(quiet.parsedBytes).toEqual([1]);
   });
 
+  it("resumes bulk work after the requesting WebGL lane receives output", () => {
+    const { scheduler, runTasks, timers } = setup();
+    const log: string[] = [];
+    const flood = terminal(scheduler, "flood", log);
+    const quiet = terminal(scheduler, "quiet", log);
+    const other = terminal(scheduler, "other", log);
+    flood.lane.push(bytes("abcdefgh"));
+    quiet.lane.yieldForInput("until-output");
+    other.lane.push(bytes("!"));
+    quiet.lane.push(bytes(""));
+    runTasks();
+    expect(log).toEqual(["other:!"]);
+    quiet.lane.push(bytes("X"));
+    expect(timers.size).toBe(0);
+    quiet.lane.yieldForInput("until-output");
+    runTasks();
+    expect(log).toEqual(["other:!", "quiet:X", "flood:abcd", "flood:efgh"]);
+    flood.parseAll();
+    quiet.parseAll();
+    expect(flood.parsedBytes).toEqual([4, 4]);
+    expect(quiet.parsedBytes).toEqual([1]);
+  });
+
+  it("resumes a flood within one frame when a WebGL input has no echo", () => {
+    const { scheduler, runTasks, advance } = setup();
+    const log: string[] = [];
+    const quiet = terminal(scheduler, "quiet", log);
+    const flood = terminal(scheduler, "flood", log);
+    flood.lane.push(bytes("abcdefgh"));
+    quiet.lane.yieldForInput("until-output");
+    advance(10);
+    quiet.lane.yieldForInput("until-output");
+    runTasks();
+    expect(log).toEqual([]);
+    advance(7);
+    runTasks();
+    expect(log).toEqual(["flood:abcd", "flood:efgh"]);
+  });
+
   it.each(["waiting", "active"] as const)(
     "drains a typing lane's own %s output before its echo without an input timer",
     (state) => {

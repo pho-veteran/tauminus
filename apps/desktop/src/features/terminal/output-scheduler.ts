@@ -60,7 +60,7 @@ export class OutputScheduler {
   readonly #waiting = new Set<Lane>();
   #active: Lane | undefined;
   #scheduled = false;
-  #inputWindow = false;
+  #inputWindow: { untilOutput: Lane | undefined; cancel: () => void } | undefined;
   #bulkGranted = true;
 
   constructor(options: {
@@ -115,14 +115,24 @@ export class OutputScheduler {
 
   /** Leave one refresh interval for input and its echo. One bulk turn must run
    * before further input can reserve another interval, even under key repeat. */
-  yieldForInput(): void {
+  yieldForInput(untilOutput?: Lane): void {
     if (!this.#bulkGranted || (!this.#active && this.#waiting.size === 0)) return;
     this.#bulkGranted = false;
-    this.#inputWindow = true;
-    this.setTimer(() => {
-      this.#inputWindow = false;
-      this.#schedule();
-    }, 1000 / 60);
+    this.#inputWindow = {
+      untilOutput,
+      cancel: this.setTimer(() => this.#finishInput(), 1000 / 60),
+    };
+  }
+
+  /** Release a lane's input interval when its output arrives or the lane closes. */
+  finishInputFor(lane: Lane): void {
+    if (this.#inputWindow?.untilOutput === lane) this.#finishInput();
+  }
+
+  #finishInput(): void {
+    this.#inputWindow?.cancel();
+    this.#inputWindow = undefined;
+    this.#schedule();
   }
 
   /** Whether `lane` holds no turn and waits for none. */
@@ -207,10 +217,10 @@ export class Lane {
     this.#shortTurns = shortTurns;
   }
 
-  yieldForInput(): void {
+  yieldForInput(duration: "one-frame" | "until-output" = "one-frame"): void {
     // If this lane needs a bulk grant, delaying it also delays its own echo.
     if (!this.#closed && this.#inFlight === 0 && this.#canWriteDirectly)
-      this.#scheduler.yieldForInput();
+      this.#scheduler.yieldForInput(duration === "until-output" ? this : undefined);
   }
 
   get hasQueued(): boolean {
@@ -228,6 +238,7 @@ export class Lane {
 
   push(data: Uint8Array): void {
     if (this.#closed || data.byteLength === 0) return;
+    this.#scheduler.finishInputFor(this);
     if (
       this.#canWriteDirectly &&
       (data.byteLength <= this.#scheduler.direct || this.#scheduler.hidden())
@@ -264,6 +275,7 @@ export class Lane {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#scheduler.finishInputFor(this);
     this.#chunks = [];
     this.#head = 0;
     this.#endTurn();
