@@ -15,6 +15,8 @@ interface NodeEvidence {
 declare global {
   interface Window {
     native224Probe?: boolean;
+    native224Renderer?: "auto" | "dom";
+    native224Redraws?: Record<"key" | "span", Awaited<ReturnType<typeof frameWindow>>>;
     native224Nodes?: Node[];
     native224Edits?: NodeEvidence[];
   }
@@ -62,7 +64,7 @@ async function trial(
     const found = nodes.indexOf(node);
     return found >= 0 ? found : nodes.push(node) - 1;
   };
-  await frameWindow(async () => {
+  return frameWindow(async () => {
     for (let i = 0; i < count; i++) {
       // oxlint-disable-next-line no-await-in-loop -- reproduce the normal gated cadence
       await pause(37 + (i % 13));
@@ -116,7 +118,7 @@ async function run(
   window.native224Edits = [];
   await handshake("ready");
   try {
-    await trial(line, count, 0, false, apply, matches, terminal);
+    const key = await trial(line, count, 0, false, apply, matches, terminal);
     const marker = document.createElement("span");
     Object.assign(marker.style, { position: "absolute", top: "0", right: "0", zIndex: "20" });
     const value = document.createTextNode("-");
@@ -124,7 +126,7 @@ async function run(
     parent.append(marker);
     try {
       await painted(() => marker.isConnected);
-      await trial(
+      const span = await trial(
         () => marker,
         count,
         count,
@@ -136,6 +138,7 @@ async function run(
         (expected) => marker.textContent === expected,
         terminal,
       );
+      window.native224Redraws = { key, span };
     } finally {
       marker.remove();
     }
@@ -144,6 +147,7 @@ async function run(
     await handshake("complete");
     delete window.native224Nodes;
     delete window.native224Edits;
+    delete window.native224Redraws;
   }
 }
 
@@ -163,6 +167,7 @@ export async function traceEditor(
     throw new Error("The neighbouring terminal is not visible during tracing");
   if (!view.hasFocus || view.state.doc.lines !== 50_000 || line()?.textContent !== "line 1")
     throw new Error("The reopened editor does not have the focused benchmark fixture");
+  await painted(() => !!view.dom.querySelector(".cm-cursor-primary"));
   const current = () => {
     const element = line();
     if (!element) throw new Error("Missing visible editor line");

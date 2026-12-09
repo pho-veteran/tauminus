@@ -228,10 +228,12 @@ async fn capture(
         );
     }
     let edits = evaluate(window, "window.native224Edits", true).await?;
+    let redraws = evaluate(window, "window.native224Redraws", true).await?;
     std::fs::write(
         out.join("native-editor-capture.json"),
         serde_json::to_vec_pretty(&json!({
             "browser": ua["value"], "trace":status,"bytes":bytes, "backendNodeIds":backend, "edits":edits["value"],
+            "redraws": redraws["value"],
         }))?,
     )?;
     window.eval("window.dispatchEvent(new Event('native224-ack-complete'))")?;

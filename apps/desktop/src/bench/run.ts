@@ -745,6 +745,19 @@ export async function finishBenchmark(
   },
 ) {
   let editor;
+  const surface = () => ({
+    renderer: neighbour.rendererKind,
+    cols: neighbour.terminal.cols,
+    rows: neighbour.terminal.rows,
+  });
+  const editorSurface = {
+    requested: window.native224Renderer,
+    start: surface(),
+    beforeFlood: undefined as ReturnType<typeof surface> | undefined,
+    afterFlood: undefined as ReturnType<typeof surface> | undefined,
+    beforeTrace: undefined as ReturnType<typeof surface> | undefined,
+    parsedBytes: 0,
+  };
   try {
     const { editorBenchmark } = await import("./editor.tsx");
     const slot = quiet.terminal.element;
@@ -754,12 +767,19 @@ export async function finishBenchmark(
       slot,
       neighbour,
       async () => {
+        editorSurface.beforeFlood = surface();
+        const before = neighbour.outputSeen;
         type(neighbour, "xtask flood text 100 editor");
         if (!(await waitFor(() => floodFinished(neighbour, "editor"), 300_000)))
           throw new Error("The editor's 100 MiB flood did not finish");
+        editorSurface.parsedBytes = neighbour.outputSeen - before;
+        editorSurface.afterFlood = surface();
       },
       undefined,
-      (standard) => note(quiet, "native224 capture ready " + JSON.stringify(standard)),
+      (standard) => {
+        editorSurface.beforeTrace = surface();
+        note(quiet, "native224 capture ready " + JSON.stringify(standard));
+      },
     );
   } catch (error) {
     editor = { error: error instanceof Error ? error.message : String(error) };
@@ -767,6 +787,7 @@ export async function finishBenchmark(
   const report = {
     ...terminal,
     editor,
+    editorSurface: { ...editorSurface, end: surface() },
     userAgent: navigator.userAgent,
     grid: { cols: quiet.terminal.cols, rows: quiet.terminal.rows },
     spinnerMode: "animated",

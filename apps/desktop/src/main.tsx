@@ -222,6 +222,8 @@ async function saveRules(host: string, forwards: ForwardSpec[]): Promise<void> {
 }
 
 function rendererOverride(): "auto" | "dom" | "webgl" {
+  if (import.meta.env.VITE_TAUMINUS_BENCH === "1" && window.native224Renderer)
+    return window.native224Renderer;
   const value = import.meta.env.VITE_TAUMINUS_RENDERER;
   return value === "dom" || value === "webgl" ? value : "auto";
 }

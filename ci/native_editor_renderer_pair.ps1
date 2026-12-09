@@ -6,11 +6,11 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
   throw 'This comparison moves only the disposable GitHub runner profiles.'
 }
-$states = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'native-224-caret-profiles')
+$states = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'native-224-renderer-profiles')
 $results = New-Item -ItemType Directory -Force -Path bench-out
 $executable = (Resolve-Path target/release/tauminus-desktop.exe).Path
 $tools = (Resolve-Path target/release).Path
-$bins = (Resolve-Path trial-binaries).Path
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $executable).Hash
 $statuses = @()
 function Save-Profile([string]$trial) {
   $saved = New-Item -ItemType Directory -Path (Join-Path $states $trial)
@@ -28,32 +28,39 @@ function Save-Profile([string]$trial) {
 }
 
 Save-Profile 'preflight'
-foreach ($trial in @('1-control','2-candidate','3-candidate','4-control')) {
+foreach ($trial in @('1-auto','2-dom','3-dom','4-auto')) {
   $kind = $trial.Split('-')[1]
   $out = New-Item -ItemType Directory -Path (Join-Path $results $trial)
-  Copy-Item -LiteralPath (Join-Path $bins "$kind.exe") -Destination $executable
+  $env:TAUMINUS_GLYPH_RENDERER = $kind
+  if ((Get-FileHash -Algorithm SHA256 -LiteralPath $executable).Hash -ne $hash) { throw "The release binary changed" }
   $env:TAUMINUS_GLYPH_DIR = $out.FullName
   $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $states "webview-$trial"
-  Get-FileHash -LiteralPath $executable | Format-List | Out-File "$out/binary.txt"
-  git rev-parse HEAD "HEAD^" | Out-File "$out/revisions.txt"
+  $hash | Set-Content -Encoding utf8 "$out/binary.txt"
+  git rev-parse HEAD | Set-Content -Encoding utf8 "$out/revisions.txt"
   pwsh ci/bench.ps1 $executable $tools $out.FullName
   $native = $LASTEXITCODE
   python -B ci/bench_editor.py $out.FullName
   $editor = $LASTEXITCODE
   python -B ci/native_editor_trace.py $out.FullName 100
-  $trace = $LASTEXITCODE
-  $assets = if ($kind -eq 'control') { "$bins/control-assets" } else { 'apps/desktop/dist/assets' }
-  if ($trace -eq 0) {
-    node apps/desktop/scripts/native-editor-sources.mjs $out.FullName $assets
+  $sameRefresh = $LASTEXITCODE
+  $trace = 1
+  if (Test-Path -LiteralPath "$out/native-editor-frames.json") {
+    python -B ci/native_editor_renderer_trace.py $out.FullName
     $trace = $LASTEXITCODE
   }
-  $status = [pscustomobject]@{trial=$trial;native=$native;editor=$editor;trace=$trace}
+  if ($trace -eq 0) {
+    node apps/desktop/scripts/native-editor-sources.mjs $out.FullName 'apps/desktop/dist/assets'
+    $trace = $LASTEXITCODE
+  }
+  $status = [pscustomobject]@{trial=$trial;native=$native;editor=$editor;trace=$trace;sameRefresh=$sameRefresh}
   $statuses += $status
   $status | ConvertTo-Json | Set-Content -Encoding utf8 "$out/status.json"
   Save-Profile $trial
 }
 $statuses | ConvertTo-Json | Set-Content -Encoding utf8 "$results/comparison.json"
 $statuses | Format-Table
+python -B ci/native_editor_renderer_pair.py $results.FullName $env:GITHUB_SHA
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 if ($statuses | Where-Object { $_.native -ne 0 -or $_.editor -ne 0 -or $_.trace -ne 0 }) {
   exit 1
 }

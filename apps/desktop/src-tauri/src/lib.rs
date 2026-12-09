@@ -1541,6 +1541,13 @@ pub fn run() -> anyhow::Result<()> {
 
     let app = tauri::Builder::default();
     #[cfg(all(windows, feature = "bench-editor-glyph"))]
+    let app = match std::env::var("TAUMINUS_GLYPH_RENDERER").as_deref() {
+        Ok("auto") => app.append_invoke_initialization_script(";window.native224Renderer='auto';"),
+        Ok("dom") => app.append_invoke_initialization_script(";window.native224Renderer='dom';"),
+        Ok(_) => anyhow::bail!("unexpected benchmark terminal renderer"),
+        Err(_) => app,
+    };
+    #[cfg(all(windows, feature = "bench-editor-glyph"))]
     let app = if std::env::var_os("TAUMINUS_GLYPH_PROBE").is_some() {
         app.append_invoke_initialization_script(";window.native224Probe=true;")
     } else {
