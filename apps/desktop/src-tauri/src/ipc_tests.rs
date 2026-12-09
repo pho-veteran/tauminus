@@ -2289,6 +2289,93 @@ fn a_startup_snippet_synced_from_another_device_waits_for_review() {
     );
 }
 
+fn sync_fixture_runtime() -> Option<tokio::runtime::Runtime> {
+    // Each Linux checked child runs one fixture in a fresh process.
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    tauri::async_runtime::set(runtime.handle().clone());
+    Some(runtime)
+}
+
+fn finish_sync_pair(
+    devices: [(App<tauri::test::MockRuntime>, &Scratch); 2],
+    runtime: Option<tokio::runtime::Runtime>,
+) {
+    for (device, _) in &devices {
+        call(device, "vault_lock", json!({})).unwrap();
+        assert_eq!(
+            call(device, "history_recent_commands", json!({"host": ""})).unwrap_err()["code"],
+            "vault_locked",
+        );
+    }
+    let dirs = devices.map(|(device, dir)| {
+        crate::shutdown_profile(device.handle());
+        device.cleanup_before_exit();
+        dir
+    });
+    // The checked child's runtime drains after its last Tauri call, while both profiles exist.
+    drop(runtime);
+    for dir in dirs {
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.0.join("config/state.db.lock"))
+            .unwrap();
+        lock.try_lock()
+            .expect("the desktop released its state writer");
+    }
+}
+
+#[test]
+fn updater_cleanup_keeps_the_workspace_writable_until_desktop_exit() {
+    let (device, dir) = app("updater-cleanup-workspace");
+    let save = |title| {
+        let workspace = json!({
+            "tabs": [{"id": "work", "title": title, "hostId": null, "projectId": "home",
+                "kind": "terminal", "tree": {"kind": "pane", "launch": {"kind": "local"}}}],
+            "activeTab": "work", "selections": []
+        });
+        call(&device, "workspace_save", json!({"workspace": workspace})).unwrap();
+    };
+    save("before installer launch");
+    // This updater hook runs before Windows knows whether it can launch the installer.
+    device.cleanup_before_exit();
+    call(&device, "workspace_closed", json!({})).unwrap();
+    let db = device
+        .state::<crate::settings::StateDb>()
+        .store
+        .clone()
+        .unwrap();
+    let reader = |db| {
+        tauminus_app::workspaces::Workspaces::new(db, Arc::new(tauminus_store::JsonPaneTrees), None)
+    };
+    let load = |workspace: tauminus_app::workspaces::Workspaces| {
+        tauri::async_runtime::block_on(workspace.load())
+            .unwrap()
+            .doc
+    };
+    assert_eq!(
+        load(reader(db.clone())).tabs[0].title,
+        "before installer launch"
+    );
+
+    save("latest edit");
+    // On launch refusal the same view can quit without making another edit.
+    call(&device, "workspace_closed", json!({})).unwrap();
+    crate::shutdown_profile(device.handle());
+    assert!(matches!(
+        tauri::async_runtime::block_on(db.workspaces()),
+        Err(tauminus_app::state::StateError::Closed)
+    ));
+    let reopened = tauminus_store::state::SqliteStateStore::open(&dir.0.join("config")).unwrap();
+    assert_eq!(
+        load(reader(Arc::new(reopened.store))).tabs[0].title,
+        "latest edit"
+    );
+}
+
 fn check_shared_identity_delivery(
     device: &App<tauri::test::MockRuntime>,
     target: &std::path::Path,
@@ -2334,8 +2421,9 @@ fn a_shared_identity_syncs_and_its_change_waits_for_review() {
     if canaries.checked_child(a_shared_identity_syncs_and_its_change_waits_for_review) {
         return;
     }
-    let (a, _dir_a) = app("ids-a");
-    let (b, _dir_b) = app("ids-b");
+    let runtime = sync_fixture_runtime();
+    let (a, dir_a) = app("ids-a");
+    let (b, dir_b) = app("ids-b");
     let shared = std::env::temp_dir().join(format!("tauminus-ipc-ids-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&shared);
     std::fs::create_dir_all(&shared).unwrap();
@@ -2480,6 +2568,8 @@ fn a_shared_identity_syncs_and_its_change_waits_for_review() {
         call(&b, "sync_reviews", json!({})).unwrap_err()["code"],
         "vault_locked"
     );
+    drop(pending);
+    finish_sync_pair([(a, &dir_a), (b, &dir_b)], runtime);
 }
 
 #[test]
@@ -2565,7 +2655,8 @@ fn shared_settings_syncs_through_the_vault_and_holds_clipboard_access_for_review
     ) {
         return;
     }
-    let (a, _a_dir, b, _b_dir) = synced_project_pair("settings-merge");
+    let runtime = sync_fixture_runtime();
+    let (a, dir_a, b, dir_b) = synced_project_pair("settings-merge");
     let preferences = json!({"hosts":true, "snippets":true, "projects":true, "settings":true, "credentials":false, "automatic":false});
     for device in [&a, &b] {
         let status = call(
@@ -2630,6 +2721,7 @@ fn shared_settings_syncs_through_the_vault_and_holds_clipboard_access_for_review
         setting(&settings, "appearance.theme")["value"],
         json!({"text":"dark"})
     );
+    finish_sync_pair([(a, &dir_a), (b, &dir_b)], runtime);
 }
 
 #[test]

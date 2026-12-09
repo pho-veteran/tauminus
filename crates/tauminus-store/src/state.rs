@@ -28,7 +28,7 @@
 //!
 //! Files: the folder is created 0700 and every file this store creates is
 //! 0600. An exclusive lock on `state.db.lock` is held from the start of open
-//! to the drop of the store, so a second window or process gets
+//! until the writer stops, so a second window or process gets
 //! [`StateError::InUse`]. A link or a non-regular file at any of the store's
 //! names is refused. A file is moved only with [`files::move_no_replace`], so
 //! a move never replaces a file. SQLite runs with a untrusted-schema setting
@@ -63,9 +63,9 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -116,20 +116,28 @@ pub struct StateOpened {
     pub notice: Option<QuarantineNotice>,
 }
 
-/// The SQLite state store. Dropping it closes the connection after the
-/// queued jobs have run, then releases the lock.
+/// The SQLite state store. It owns the writer until shutdown unless its
+/// caller takes ownership with [`Self::take_writer`].
 #[derive(Debug)]
 pub struct SqliteStateStore {
     dir: PathBuf,
-    queue: Option<mpsc::SyncSender<Job>>,
-    writer: Option<JoinHandle<()>>,
+    queue: Arc<Mutex<Option<mpsc::SyncSender<Job>>>>,
+    writer: Option<StateWriter>,
     /// How long a job may run, in milliseconds.
     budget_ms: Arc<AtomicU64>,
     /// Payload bytes of the jobs in the queue, and the most it may hold.
     pending: Arc<AtomicUsize>,
     pending_budget: Arc<AtomicUsize>,
-    /// Held until the writer stops, then explicitly unlocked before the file drops.
+}
+
+/// Owns the writer thread and the exclusive profile lock. Dropping this owner
+/// stops admission, drains accepted jobs, and closes the connection before unlocking.
+#[derive(Debug)]
+pub struct StateWriter {
+    queue: Arc<Mutex<Option<mpsc::SyncSender<Job>>>>,
+    thread: Option<JoinHandle<()>>,
     lock: File,
+    dir: PathBuf,
 }
 
 impl SqliteStateStore {
@@ -264,6 +272,13 @@ impl SqliteStateStore {
         })
     }
 
+    /// Transfers the writer's lifetime to the caller. After the owner drops,
+    /// jobs submitted through surviving handles return [`StateError::Closed`].
+    #[must_use]
+    pub fn take_writer(&mut self) -> Option<StateWriter> {
+        self.writer.take()
+    }
+
     fn spawn(dir: PathBuf, mut conn: Connection, lock: File) -> Self {
         let (queue, jobs) = mpsc::sync_channel::<Job>(QUEUE_JOBS);
         let budget_ms = Arc::new(AtomicU64::new(
@@ -292,14 +307,19 @@ impl SqliteStateStore {
                 }
             })
             .ok();
+        let queue = Arc::new(Mutex::new(Some(queue)));
         Self {
+            writer: Some(StateWriter {
+                queue: Arc::clone(&queue),
+                thread: writer,
+                lock,
+                dir: dir.clone(),
+            }),
             dir,
-            queue: Some(queue),
-            writer,
+            queue,
             budget_ms,
             pending: Arc::new(AtomicUsize::new(0)),
             pending_budget: Arc::new(AtomicUsize::new(PENDING_BYTES)),
-            lock,
         }
     }
 
@@ -331,7 +351,7 @@ impl SqliteStateStore {
             let _held = reservation;
             let _ = reply.send(work(conn));
         });
-        let sent = match &self.queue {
+        let sent = match &*self.queue.lock().unwrap_or_else(PoisonError::into_inner) {
             Some(queue) => match queue.try_send(job) {
                 Ok(()) => Ok(()),
                 Err(mpsc::TrySendError::Full(_)) => Err(StateError::Busy),
@@ -391,10 +411,13 @@ impl SqliteStateStore {
     }
 }
 
-impl Drop for SqliteStateStore {
+impl Drop for StateWriter {
     fn drop(&mut self) {
-        self.queue = None;
-        if let Some(writer) = self.writer.take() {
+        self.queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(writer) = self.thread.take() {
             let _ = writer.join();
         }
         if let Err(error) = self.lock.unlock() {

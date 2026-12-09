@@ -497,16 +497,34 @@ fn manage_libraries<R: tauri::Runtime>(app: &tauri::App<R>, config_dir: &std::pa
     });
 }
 
+// The updater can clear Tauri's resources and then fail to launch its installer.
+struct ProfileWriter(std::sync::Mutex<Option<tauminus_store::state::StateWriter>>);
+
+fn shutdown_profile<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(profile) = app.try_state::<ProfileWriter>() {
+        let mut writer = profile
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        drop(writer.take());
+    }
+}
+
 /// Opens `state.db` once and manages it, then builds the settings book over
 /// it and `settings.json`. A file that cannot be read is kept as it is and
 /// reported. The book still opens when only `state.db` fails: shared settings
 /// work and device settings read their defaults (ADR 0042).
 fn manage_settings<R: tauri::Runtime>(app: &tauri::App<R>, config_dir: &std::path::Path) {
     let (store, notice) = match tauminus_store::state::SqliteStateStore::open(config_dir) {
-        Ok(opened) => (
-            Ok(Arc::new(opened.store) as Arc<dyn tauminus_app::state::StateStore>),
-            opened.notice,
-        ),
+        Ok(mut opened) => {
+            app.manage(ProfileWriter(std::sync::Mutex::new(
+                opened.store.take_writer(),
+            )));
+            (
+                Ok(Arc::new(opened.store) as Arc<dyn tauminus_app::state::StateStore>),
+                opened.notice,
+            )
+        }
         Err(error) => {
             tracing::error!(%error, "state.db unavailable");
             (Err(error.to_string()), None)
@@ -1640,7 +1658,11 @@ pub fn run() -> anyhow::Result<()> {
         );
         context
     };
-    app.run(context)?;
+    app.build(context)?.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            shutdown_profile(app);
+        }
+    });
     Ok(())
 }
 

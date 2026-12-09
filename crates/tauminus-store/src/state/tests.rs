@@ -68,7 +68,14 @@ fn make() -> Fixture {
 fn drop_releases_lock_while_duplicate_handle_remains_open() {
     let dir = Dir::new("duplicate-lock");
     let opened = SqliteStateStore::open(&dir.0).unwrap();
-    let duplicate = opened.store.lock.try_clone().unwrap();
+    let duplicate = opened
+        .store
+        .writer
+        .as_ref()
+        .unwrap()
+        .lock
+        .try_clone()
+        .unwrap();
     assert!(matches!(
         SqliteStateStore::open(&dir.0),
         Err(StateError::InUse)
@@ -78,6 +85,48 @@ fn drop_releases_lock_while_duplicate_handle_remains_open() {
     assert!(duplicate.metadata().is_ok());
     drop(reopened);
     drop(duplicate);
+}
+
+#[tokio::test]
+async fn releasing_the_writer_drains_accepted_jobs_and_closes_surviving_handles() {
+    let dir = Dir::new("writer-shutdown");
+    let mut store = open(&dir).store;
+    let writer = store.take_writer().unwrap();
+    let (release, blocked) = std::sync::mpsc::channel();
+    let blocker = store.run(move |_| {
+        blocked.recv().unwrap();
+        Ok(())
+    });
+    let accepted = store.put_setting("pending".into(), "saved".into());
+    let shutdown = std::thread::spawn(move || drop(writer));
+    // Admission closes before shutdown can join the blocked writer.
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    while store.queue.lock().unwrap().is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "writer still admits jobs during shutdown"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(open_err(&dir), StateError::InUse);
+    release.send(()).unwrap();
+    shutdown.join().unwrap();
+    blocker.await.unwrap();
+    accepted.await.unwrap();
+    assert_eq!(
+        store.setting("pending".into()).await,
+        Err(StateError::Closed)
+    );
+    let reopened = open(&dir);
+    assert_eq!(
+        reopened
+            .store
+            .setting("pending".into())
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("saved"),
+    );
 }
 
 mod contract {
