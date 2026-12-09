@@ -1,177 +1,196 @@
 # SPDX-FileCopyrightText: 2026 Tauminus contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# The v0.1 performance criteria on all three webviews: WebKitGTK on Linux,
-# WKWebView on macOS, WebView2 on Windows. A benchmark build of the app runs
-# its own workload (apps/desktop/src/bench/run.ts) while ci/bench.sh or
-# ci/bench.ps1 samples memory; the job summary has the results, which go
-# into docs/benchmarks.md by hand. On Linux and macOS, ci/idle.sh also
-# measures Tauminus idle. It runs by hand, or when the
-# benchmark itself changes: a run takes about half an hour per platform.
-
-name: Bench
-
+name: Native macOS terminal backlog comparison
 on:
-  workflow_dispatch:
-  # An opt-in bench branch also runs on a fork before the workflow is indexed for dispatch.
   push:
-    branches: ["bench/**"]
-  # Also when the benchmark itself changes, so a change to it is seen to run.
-  pull_request:
-    paths:
-      - .github/workflows/bench.yml
-      - ci/bench*
-      - ci/idle.sh
-      - apps/desktop/src/bench/**
-      - apps/desktop/src-tauri/src/agents.rs
-      - apps/desktop/src-tauri/src/agents/session_load.rs
-      - crates/tauminus-pty/src/**
-      - crates/tauminus-app/src/agents.rs
-      - crates/tauminus-app/src/session.rs
-      - crates/tauminus-app/src/host_links.rs
-      - crates/tauminus-agents/src/journal.rs
-      - apps/desktop/src/features/editor/**
-      - apps/desktop/src/features/inspector/*iff*
-      - xtask/src/flood.rs
+    branches: ["bench/429-macos-native-backlog"]
 
-permissions: {}
-
-concurrency:
-  group: bench-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
-  bench:
-    name: Bench (${{ matrix.os }}, ${{ matrix.renderer }})
+  desktop:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
-        renderer: [auto]
-        # macOS uses WebGL by default; the DOM run shows what the VM's GPU costs.
         include:
-          - os: macos-latest
-            renderer: dom
+          - { os: macos-latest, renderer: dom, first: control, second: candidate }
+          - { os: macos-latest, renderer: dom, first: candidate, second: control }
+          - { os: macos-latest, renderer: auto, first: control, second: candidate }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    permissions:
-      contents: read
+    timeout-minutes: 140
+    env:
+      CONTROL: 3fc425255f740adf1caf1a36f19581701bcb5af3
+      CANDIDATE: 59574af2074c4b48c39cc436fa6fa4735ff1fb18
+      VITE_TAUMINUS_BENCH: "1"
+      VITE_TAUMINUS_RENDERER: ${{ matrix.renderer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-
-      - name: Test budget gates
-        run: python ci/bench_summary_test.py
-      - name: Test process selection in the RSS sampler
-        if: runner.os == 'Linux'
-        run: bash ci/bench_sampler_test.sh
-
-      - name: Install Linux system libraries
-        if: runner.os == 'Linux'
+      - name: Check common benchmark and product revisions
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libudev-dev \
-            libayatana-appindicator3-dev librsvg2-dev xvfb xdotool dbus openssh-server
-          sudo install -d -m 0755 /run/sshd
-
-      # rustup reads rust-toolchain.toml and installs the pinned compiler.
+          set -euo pipefail
+          git diff --exit-code "$CONTROL" "$CANDIDATE" -- apps/desktop/src/bench ci/bench.sh ci/bench.ps1 ci/bench_summary.py xtask/src/flood.rs apps/desktop/src-tauri/src/bench_echo.rs crates
+          test "$(git rev-parse "$CANDIDATE:ci/bench_summary.py")" = 6e8cc91a1d62acae37e3fb6086d9594355ac356b
+          git diff --name-only "$CONTROL" "$CANDIDATE" > source-delta.txt
+          cat source-delta.txt
+          test "$(cat source-delta.txt)" = apps/desktop/src-tauri/src/lib.rs
+          python -B ci/bench_summary_test.py
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-
-      # No caches: a benchmark should not depend on what an earlier run left.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           package-manager-cache: false
-
-      - name: Build the benchmark frontend
-        shell: bash
-        env:
-          VITE_TAUMINUS_BENCH: "1"
-          VITE_TAUMINUS_RENDERER: ${{ matrix.renderer }}
-        run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm exec vite build
-
-      - name: Test the editor budget boundaries
-        run: python -B -m unittest discover -s ci -p bench_editor_test.py
-
-      # The default shell: on Windows that is pwsh, whose Strawberry Perl
-      # has the modules OpenSSL's Configure needs when SQLCipher's OpenSSL
-      # builds from source; Git Bash's perl lacks them. `&&`: pwsh checks only
-      # the last command's exit code.
-      - name: Build the benchmark binaries
-        id: binaries
-        run: >-
-          cargo build --release --locked -p tauminus-desktop --features tauri/custom-protocol,bench-session-load,bench-terminal-trace
-          && cargo build --release --locked -p xtask
-
-      # A desktop session has a D-Bus session bus; without one, WebKitGTK
-      # waits out a 25 s D-Bus timeout before the first page loads.
-      - name: Run the benchmark (Linux)
-        if: runner.os == 'Linux'
-        env:
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c '
-            bash ci/bench.sh target/release/tauminus-desktop target/release bench-out &&
-            bash ci/idle.sh tauminus Tauminus bench-out target/release/tauminus-desktop'
-
-      - name: Run the benchmark (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          bash ci/bench.sh target/release/tauminus-desktop target/release bench-out
-          bash ci/idle.sh tauminus Tauminus bench-out target/release/tauminus-desktop
-
-      - name: Measure 64 streams and 500 detached agents (Linux)
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.binaries.outcome == 'success' }}
-        env:
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: |
-          python3 -B ci/bench_session_load_test.py
-          cargo test --release --locked -p tauminus-pty default_pty_pipeline_bound_is_832_kib_per_stream
-          cargo test --release --locked -p tauminus-agents --test memory -- --nocapture
-          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- \
-            python3 -B ci/bench_session_load.py target/release/tauminus-desktop bench-out
-
-      - name: Run the benchmark (Windows)
-        if: runner.os == 'Windows'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: terminal-native-sessions
+      - name: Build both desktop executables before timing either
         shell: pwsh
         run: |
-          pwsh ci/bench.ps1 target/release/tauminus-desktop.exe target/release bench-out
-          exit $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          $appName = if ($IsWindows) { 'tauminus-desktop.exe' } else { 'tauminus-desktop' }
+          foreach ($item in @(@('control', $env:CONTROL), @('candidate', $env:CANDIDATE))) {
+            $label, $revision = $item
+            git checkout --detach $revision
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            pnpm install --frozen-lockfile
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            pnpm --filter @tauminus/desktop exec vite build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            (Get-Item -LiteralPath apps/desktop/src-tauri/build.rs).LastWriteTimeUtc = [DateTime]::UtcNow
+            cargo build --release --locked -p tauminus-desktop --features tauri/custom-protocol,bench-session-load,bench-terminal-trace
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $folder = Join-Path $env:RUNNER_TEMP "selection-bin/$label"
+            [IO.Directory]::CreateDirectory($folder) | Out-Null
+            Copy-Item -LiteralPath "target/release/$appName" -Destination $folder
+            if (!$IsWindows) { chmod u+x (Join-Path $folder $appName) }
+          }
+          cargo build --release --locked -p xtask
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hashes = @('control','candidate') | ForEach-Object { (Get-FileHash (Join-Path $env:RUNNER_TEMP "selection-bin/$_/$appName")).Hash }
+          if ($hashes[0] -eq $hashes[1]) { throw 'Identical binaries' }
+          $hashes | Set-Content -LiteralPath binary-hashes.txt
 
-      - name: Publish measured budgets
-        if: always()
-        shell: bash
+      - name: Measure first product
+        shell: pwsh
         run: |
-          if test -f bench-out/summary.md; then cat bench-out/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
-
-      - name: Check editor latency, diff and neighbouring terminal budgets
+          $ErrorActionPreference = 'Stop'
+          $label = '${{ matrix.first }}'
+          $out = Join-Path $env:GITHUB_WORKSPACE "bench-$label"
+          [IO.Directory]::CreateDirectory($out) | Out-Null
+          Copy-Item -LiteralPath source-delta.txt,binary-hashes.txt -Destination $out
+          @($env:GITHUB_SHA,$env:CONTROL,$env:CANDIDATE,$label,$env:RUNNER_OS,$env:VITE_TAUMINUS_RENDERER) | Set-Content -LiteralPath (Join-Path $out provenance.txt)
+          if ($IsWindows) {
+            $app = Join-Path $env:RUNNER_TEMP "selection-bin/$label/tauminus-desktop.exe"
+            $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "selection-webview-$label"
+            pwsh ci/bench.ps1 $app target/release $out
+          } else {
+            $app = Join-Path $env:RUNNER_TEMP "selection-bin/$label/tauminus-desktop"
+            bash ci/bench.sh $app target/release $out
+          }
+          $code = $LASTEXITCODE
+          $code | Set-Content -LiteralPath (Join-Path $out terminal.exit)
+          if (Test-Path -LiteralPath (Join-Path $out summary.md)) { Get-Content -Raw (Join-Path $out summary.md) >> $env:GITHUB_STEP_SUMMARY }
+          exit 0
+      - name: Archive control
         if: ${{ !cancelled() }}
-        env:
-          PYTHONUTF8: "1"
-        run: python ci/bench_editor.py bench-out
-
-      - name: Check cold editor and language bundle costs
-        if: ${{ !cancelled() }}
-        working-directory: apps/desktop
-        run: pnpm exec vitest run --project build src/features/editor/bundle.test.ts
-
-      - name: Keep the results
-        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bench-${{ matrix.os }}-${{ matrix.renderer }}
-          path: bench-out
-          if-no-files-found: ignore
+          name: backlog-${{ matrix.renderer }}-${{ matrix.first }}-first-${{ matrix.first }}
+          path: bench-${{ matrix.first }}
+          if-no-files-found: error
 
-      - name: Print the raw results
-        if: always()
+      - name: Isolate app and webview state between the two launches
+        shell: pwsh
+        run: |
+          $id = 'io.github.kkloudtarus.tauminus'
+          $suffix = "selection-control-$env:GITHUB_RUN_ID"
+          $roots = if ($IsWindows) {
+            @($env:APPDATA, $env:LOCALAPPDATA)
+          } else {
+            @("$env:HOME/Library/Application Support", "$env:HOME/Library/WebKit", "$env:HOME/Library/Caches", "$env:HOME/Library/Saved Application State")
+          }
+          foreach ($dir in $roots) {
+            if (!(Test-Path -LiteralPath $dir)) { continue }
+            $rootPath = (Resolve-Path -LiteralPath $dir).Path
+            foreach ($name in @($id, "$id.savedState")) {
+              $path = Join-Path $rootPath $name
+              if (!(Test-Path -LiteralPath $path)) { continue }
+              $absolute = (Resolve-Path -LiteralPath $path).Path
+              if (![String]::Equals([IO.Path]::GetDirectoryName($absolute), $rootPath, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected profile path' }
+              Rename-Item -LiteralPath $absolute -NewName "$name.$suffix"
+            }
+          }
+
+      - name: Measure second product
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $label = '${{ matrix.second }}'
+          $out = Join-Path $env:GITHUB_WORKSPACE "bench-$label"
+          [IO.Directory]::CreateDirectory($out) | Out-Null
+          Copy-Item -LiteralPath source-delta.txt,binary-hashes.txt -Destination $out
+          @($env:GITHUB_SHA,$env:CONTROL,$env:CANDIDATE,$label,$env:RUNNER_OS,$env:VITE_TAUMINUS_RENDERER) | Set-Content -LiteralPath (Join-Path $out provenance.txt)
+          if ($IsWindows) {
+            $app = Join-Path $env:RUNNER_TEMP "selection-bin/$label/tauminus-desktop.exe"
+            $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "selection-webview-$label"
+            pwsh ci/bench.ps1 $app target/release $out
+          } else {
+            $app = Join-Path $env:RUNNER_TEMP "selection-bin/$label/tauminus-desktop"
+            bash ci/bench.sh $app target/release $out
+          }
+          $code = $LASTEXITCODE
+          $code | Set-Content -LiteralPath (Join-Path $out terminal.exit)
+          if (Test-Path -LiteralPath (Join-Path $out summary.md)) { Get-Content -Raw (Join-Path $out summary.md) >> $env:GITHUB_STEP_SUMMARY }
+          exit 0
+      - name: Archive candidate
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backlog-${{ matrix.renderer }}-${{ matrix.first }}-first-${{ matrix.second }}
+          path: bench-${{ matrix.second }}
+          if-no-files-found: error
+
+      - name: Check flow-control and session-pump accounting
+        if: ${{ !cancelled() && matrix.renderer == 'dom' && matrix.first == 'control' }}
         shell: bash
         run: |
-          for file in bench-out/report.json bench-out/summary.json bench-out/idle-*.json bench-out/display-power.txt; do
-            [ -f "$file" ] && { echo "== $file"; cat "$file"; echo; }
-          done
-          true
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          cargo test --release --locked -p tauminus-domain --lib 'flow::tests::'
+          cargo test --release --locked -p tauminus-app --lib 'session::tests::'
+          test_name=tests::macos_output_resumes_after_two_full_acknowledgements
+          cargo test --release --locked -p tauminus-desktop --lib "$test_name" -- --exact --color never | tee "$RUNNER_TEMP/native-watermark-test.txt"
+          grep -Fx "test $test_name ... ok" "$RUNNER_TEMP/native-watermark-test.txt"
+      - name: Check terminal budgets and renderer identity
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          reports = []
+          failures = []
+          renderer = "dom" if os.environ["VITE_TAUMINUS_RENDERER"] == "dom" else "webgl"
+          for label in ("control","candidate"):
+              folder = Path(f"bench-{label}")
+              report = json.loads((folder/"report.json").read_text(encoding="utf-8-sig"))
+              summary = json.loads((folder/"summary.json").read_text(encoding="utf-8-sig"))
+              failures.extend(summary["failures"])
+              reports.append(report)
+              assert (folder/"terminal.exit").read_text(encoding="utf-8-sig").strip() in ("0","1")
+              assert report["renderersAtStart"] == report["renderersAtEnd"] == [renderer]*4
+              assert report["spinnerMode"] == "animated" and report["reducedMotionRequested"] is True
+              assert len(report["scenarios"]) == 7 and report["textSeconds"] > 0
+              print(label, summary["failures"] or "all seven passed", "MiB/s", 500/report["textSeconds"])
+          assert reports[0]["grid"] == reports[1]["grid"]
+          raise SystemExit(bool(failures))
+          PY
