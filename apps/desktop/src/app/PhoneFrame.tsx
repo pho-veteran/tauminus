@@ -95,6 +95,7 @@ export function PhoneFrame({
     if (!statusBar) return undefined;
     // The toast stack is rendered outside the frame. Reserve each row of status actions.
     const root = statusBar.ownerDocument.documentElement;
+    if (window.native224ScopedPhone) root.setAttribute("data-phone-frame", "");
     const measure = () => {
       root.style.setProperty(
         "--tm-phone-status-height",
@@ -107,6 +108,7 @@ export function PhoneFrame({
     return () => {
       observer.disconnect();
       root.style.removeProperty("--tm-phone-status-height");
+      if (window.native224ScopedPhone) root.removeAttribute("data-phone-frame");
     };
   }, []);
   return (

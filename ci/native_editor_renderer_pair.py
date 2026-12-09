@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Tauminus contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Check that four native trials differ in the requested terminal renderer."""
+"""Keep the renderer and phone-selector contrasts separate at a fixed grid size."""
 
 from copy import deepcopy
 import json
@@ -10,7 +10,7 @@ import sys
 
 from bench_editor import measure
 
-ORDER = ("1-auto", "2-dom", "3-dom", "4-auto")
+ORDER = ("1-auto", "2-dom", "3-scoped", "4-scoped", "5-dom", "6-auto")
 PHASES = ("start", "beforeFlood", "afterFlood", "beforeTrace", "end")
 
 
@@ -24,12 +24,15 @@ def load(path):
 
 
 def surface(data, requested):
-    check(data["requested"] == requested, "requested renderer")
+    check(data["requested"] == ("auto" if requested == "auto" else "dom"), "requested renderer")
+    check(data["paneGrids"] == [[32, 16]] * 4, "four fixed native PTYs and xterms")
+    scoped = requested == "scoped"
+    check(data["phoneSelectors"] == {"original": 0 if scoped else 5, "scoped": 5 if scoped else 0}, "active phone-frame selectors")
     actual = "webgl" if requested == "auto" else "dom"
     for phase in PHASES:
         snapshot = data[phase]
         check(snapshot["renderer"] == actual, f"{phase} actual renderer")
-        check(all(type(snapshot[k]) is int and snapshot[k] > 0 for k in ("cols", "rows")), "grid")
+        check((snapshot["cols"], snapshot["rows"]) == (32, 16), "fixed 32 by 16 grid")
         check(snapshot == data["start"], "neighbouring renderer or grid changed during the trial")
     check(type(data["parsedBytes"]) is int and data["parsedBytes"] >= 100 * 1024**2, "incomplete PTY bytes")
     return data["start"]
@@ -76,21 +79,32 @@ def check_trial(directory, head):
         groups[kind] = {**result, "boundsForAll100Ms": rank_bounds(good), "redraws": redraw(capture["redraws"][kind])}
     return {"trial": label, "requested": requested, **adj, "binary": digest, "head": head,
             "browser": report["userAgent"], "reportGrid": report["grid"], "inputs": gate["keys"]["n"],
+            "viewport": report["editorSurface"]["viewport"], "phoneSelectors": report["editorSurface"]["phoneSelectors"],
             "officialKeyP95Ms": gate["keys"]["p95"], "parsedBytes": report["editorSurface"]["parsedBytes"],
             "typingRedraws": redraw(gate["typing"]), "floodRedraws": redraw(gate["cat"]), "trace": groups,
             "status": load(directory / "status.json"), "editorGates": {row[0]: row[-1] for row in measure(report)}}
 
 
 def same_setup(trials):
-    check([t["trial"] for t in trials] == list(ORDER), "ABBA trial order")
-    for field in ("binary", "head", "browser", "cols", "rows", "reportGrid"):
+    check([t["trial"] for t in trials] == list(ORDER), "forward and reverse trial order")
+    check(all(t["reportGrid"] == {"cols": 32, "rows": 16} for t in trials), "quiet terminal grid")
+    for field in ("binary", "head", "browser", "cols", "rows", "reportGrid", "viewport"):
         check(all(t[field] == trials[0][field] for t in trials), f"a trial changed {field}")
 
 
 def self_test():
-    snap = {"renderer": "webgl", "cols": 35, "rows": 16}
+    snap = {"renderer": "webgl", "cols": 32, "rows": 16}
     original = {"requested": "auto", "parsedBytes": 100 * 1024**2, **{k: snap.copy() for k in PHASES}}
+    original["phoneSelectors"] = {"original": 5, "scoped": 0}
+    original["paneGrids"] = [[32, 16]] * 4
     assert surface(original, "auto") == snap
+    wrong_css = {**original, "phoneSelectors": {"original": 0, "scoped": 5}}
+    try:
+        surface(wrong_css, "auto")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted a different CSS treatment")
     for phase, field, value in [("start", "renderer", "dom"), ("afterFlood", "cols", 34), ("end", "rows", 0)]:
         bad = deepcopy(original)
         bad[phase][field] = value
@@ -107,7 +121,7 @@ def self_test():
     else:
         raise AssertionError("accepted short transfer")
     trials = [{"trial": name, "binary": "0" * 64, "head": "a" * 40, "browser": "WebView2",
-               "cols": 35, "rows": 16, "reportGrid": {"cols": 35, "rows": 16}} for name in ORDER]
+               "cols": 32, "rows": 16, "viewport": [1024, 768], "reportGrid": {"cols": 32, "rows": 16}} for name in ORDER]
     same_setup(trials)
     trials[-1]["binary"] = "1" * 64
     try:
@@ -126,8 +140,14 @@ if __name__ == "__main__":
     else:
         root, head = Path(sys.argv[1]), sys.argv[2]
         trials = [check_trial(root / name, head) for name in ORDER]
-        same_setup(trials)
-        (root / "renderer-comparison.json").write_text(json.dumps(trials, indent=2), encoding="utf8")
+        differences = []
+        try:
+            same_setup(trials)
+        except ValueError as error:
+            differences.append(str(error))
+        (root / "renderer-comparison.json").write_text(json.dumps({"trials": trials, "errors": differences}, indent=2), encoding="utf8")
+        if differences:
+            raise ValueError(differences)
         for t in trials:
             k = t["trace"]["key"]
             print(t["trial"], t["renderer"], "key p95", t["officialKeyP95Ms"], "presentation p95",

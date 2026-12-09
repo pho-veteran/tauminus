@@ -523,6 +523,7 @@ export class TerminalController {
   #linkError: string | undefined;
 
   readonly #fit = new FitAddon();
+  #benchmarkGrid: { cols: number; rows: number } | undefined;
   readonly #search = new SearchAddon();
   readonly #acks = new AckBatcher(ACK_THRESHOLD_BYTES);
   /** Output on its way to xterm.js, parsed in turns shared with other panes. */
@@ -3278,6 +3279,18 @@ export class TerminalController {
     return this.#webgl ? "webgl" : "dom";
   }
 
+  /** Keep the native PTY and xterm at the same size in every renderer comparison. */
+  async pinBenchmarkGrid(cols: number, rows: number): Promise<void> {
+    if (import.meta.env.VITE_TAUMINUS_BENCH !== "1" || !this.#session)
+      throw new Error("A live benchmark session is required to fix the grid");
+    this.#observer?.disconnect();
+    cancelAnimationFrame(this.#frame);
+    this.#benchmarkGrid = { cols, rows };
+    this.terminal.resize(cols, rows);
+    await this.#session.resize({ cols, rows });
+    this.#sentSize = { cols, rows };
+  }
+
   /** For `useSyncExternalStore`. */
   subscribe = (listener: Listener): (() => void) => {
     this.#listeners.add(listener);
@@ -3457,7 +3470,7 @@ export class TerminalController {
     this.#markLigatures();
     if (plan.domRenderer) this.#retireWebgl();
     if (plan.refit && this.#host) {
-      this.#fit.fit();
+      this.#fitTerminal();
       this.#resizeSession();
     }
   }
@@ -3521,7 +3534,7 @@ export class TerminalController {
     }
     this.#acquireWebgl();
     this.#highlighter?.wake();
-    this.#fit.fit();
+    this.#fitTerminal();
     this.#resizeSession();
     this.#observer = new ResizeObserver(() => this.#scheduleFit());
     this.#observer.observe(host);
@@ -4195,6 +4208,7 @@ export class TerminalController {
 
   /** Resize events arrive in bursts while a window is dragged; apply one per frame. */
   #scheduleFit(): void {
+    if (this.#benchmarkGrid) return;
     cancelAnimationFrame(this.#frame);
     this.#frame = requestAnimationFrame(() => {
       const proposed = this.#fit.proposeDimensions();
@@ -4204,6 +4218,12 @@ export class TerminalController {
       }
       this.#resizeSession();
     });
+  }
+
+  #fitTerminal(): void {
+    if (this.#benchmarkGrid)
+      this.terminal.resize(this.#benchmarkGrid.cols, this.#benchmarkGrid.rows);
+    else this.#fit.fit();
   }
 
   /** Tells the session the grid size, once per change. */

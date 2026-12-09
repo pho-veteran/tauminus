@@ -370,7 +370,14 @@ export async function scenario(
   };
 }
 
+let nativePhoneSelectors: { original: number; scoped: number } | undefined;
+let nativePaneGrids: number[][] | undefined;
+
 export async function runBenchmark(shell: Workbench): Promise<void> {
+  if (window.native224Renderer) {
+    const { comparePhoneSelectors } = await import("./native-editor-styles.ts");
+    nativePhoneSelectors = comparePhoneSelectors(!!window.native224ScopedPhone);
+  }
   if (window.native224Probe) {
     const { preflight } = await import("./native-editor-trace.ts");
     return preflight();
@@ -594,6 +601,12 @@ async function measure(
   // The other three panes may be busy running flood commands from here on.
   setReporter(quiet);
   await sleep(3000);
+  if (window.native224Renderer) {
+    await Promise.all(panes.map((pane) => pane.pinBenchmarkGrid(32, 16)));
+    if (panes.some((pane) => pane.terminal.cols !== 32 || pane.terminal.rows !== 16))
+      throw new Error("Four fixed 32 by 16 terminal grids are required");
+    nativePaneGrids = panes.map((pane) => [pane.terminal.cols, pane.terminal.rows]);
+  }
   note(
     quiet,
     `four panes, ${quiet.terminal.cols} x ${quiet.terminal.rows}; focus ${document.hasFocus()}, ${document.visibilityState}`,
@@ -752,6 +765,9 @@ export async function finishBenchmark(
   });
   const editorSurface = {
     requested: window.native224Renderer,
+    phoneSelectors: nativePhoneSelectors,
+    paneGrids: nativePaneGrids,
+    viewport: [window.innerWidth, window.innerHeight],
     start: surface(),
     beforeFlood: undefined as ReturnType<typeof surface> | undefined,
     afterFlood: undefined as ReturnType<typeof surface> | undefined,

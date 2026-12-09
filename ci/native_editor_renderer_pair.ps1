@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
   throw 'This comparison moves only the disposable GitHub runner profiles.'
 }
-$states = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'native-224-renderer-profiles')
+$states = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'native-224-fixed-grid-profiles')
 $results = New-Item -ItemType Directory -Force -Path bench-out
 $executable = (Resolve-Path target/release/tauminus-desktop.exe).Path
 $tools = (Resolve-Path target/release).Path
@@ -28,7 +28,7 @@ function Save-Profile([string]$trial) {
 }
 
 Save-Profile 'preflight'
-foreach ($trial in @('1-auto','2-dom','3-dom','4-auto')) {
+foreach ($trial in @('1-auto','2-dom','3-scoped','4-scoped','5-dom','6-auto')) {
   $kind = $trial.Split('-')[1]
   $out = New-Item -ItemType Directory -Path (Join-Path $results $trial)
   $env:TAUMINUS_GLYPH_RENDERER = $kind
