@@ -1390,6 +1390,52 @@ describe("TerminalController with TerminalView", () => {
     consoleError.mockRestore();
   });
 
+  it.each([
+    { mac: true, renderer: "webgl" as const, busy: false, beforeEcho: 2, afterEcho: 6 },
+    { mac: true, renderer: "webgl" as const, busy: true, beforeEcho: 4, afterEcho: 8 },
+    { mac: true, renderer: "dom" as const, busy: false, beforeEcho: 0, afterEcho: 0 },
+    { mac: false, renderer: "webgl" as const, busy: false, beforeEcho: 4, afterEcho: 8 },
+  ])(
+    "schedules a neighboring flood on $renderer during input with mac=$mac and busy=$busy",
+    async ({ mac, renderer, busy, beforeEcho, afterEcho }) => {
+      const tasks: (() => void)[] = [];
+      let at = 0;
+      const output = new OutputScheduler({
+        slice: 1024,
+        direct: 4096,
+        turnMs: 6,
+        stallMs: 100,
+        now: () => at,
+        post: (task) => tasks.push(task),
+        setTimer: () => () => {},
+      });
+      const { sessions, controller } = setup({ mac, renderer, output });
+      await mount(controller);
+      sessions.resolveOpen();
+      await expect.poll(() => controller.rendererKind).toBe(renderer);
+      await expect.poll(() => controller.status.kind).toBe("running");
+      let parsed = 0;
+      const flood = output.lane(
+        (_chunk, done) => {
+          at += 2;
+          done();
+        },
+        (n) => {
+          parsed += n;
+        },
+      );
+      flood.push(new Uint8Array(16 * 1024));
+      if (busy) sessions.events.onOutput(new Uint8Array([65]));
+      controller.terminal.input("X", true);
+      tasks.shift()?.();
+      expect(parsed).toBe(beforeEcho * 1024);
+      sessions.events.onOutput(new Uint8Array([88]));
+      tasks.shift()?.();
+      expect(parsed).toBe(afterEcho * 1024);
+      flood.close();
+    },
+  );
+
   it(
     "keeps rendering on the DOM renderer after the WebGL context is lost",
     { timeout: 10_000 },

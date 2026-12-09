@@ -1220,7 +1220,10 @@ export class TerminalController {
         if (raw.includes("\u0003")) this.cancelZmodem();
         return;
       }
-      if (fromUser && this.#mac && this.rendererKind === "dom") this.#output.yieldForInput();
+      if (fromUser && this.#mac) {
+        const renderer = this.rendererKind;
+        if (renderer === "dom" || this.outputSettled) this.#output.yieldForInput(renderer);
+      }
       const data = defusePaste(raw);
       if (!this.#accepting || data === "\u0003") {
         this.#clearGhost();
