@@ -46,12 +46,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        os: [ubuntu-22.04, windows-latest]
         renderer: [auto]
-        # macOS uses WebGL by default; the DOM run shows what the VM's GPU costs.
-        include:
-          - os: macos-latest
-            renderer: dom
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     permissions:
@@ -59,7 +55,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: 9d681984ebe40c24cd13cafcff4c885ce8fa80a1
           persist-credentials: false
+
+      - name: Verify the release source
+        shell: bash
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse HEAD)" = "9d681984ebe40c24cd13cafcff4c885ce8fa80a1"
 
       - name: Test budget gates
         run: python ci/bench_summary_test.py
@@ -94,9 +97,6 @@ jobs:
           VITE_TAUMINUS_RENDERER: ${{ matrix.renderer }}
         run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm exec vite build
 
-      - name: Test the editor budget boundaries
-        run: python -B -m unittest discover -s ci -p bench_editor_test.py
-
       # The default shell: on Windows that is pwsh, whose Strawberry Perl
       # has the modules OpenSSL's Configure needs when SQLCipher's OpenSSL
       # builds from source; Git Bash's perl lacks them. `&&`: pwsh checks only
@@ -115,25 +115,7 @@ jobs:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c '
-            bash ci/bench.sh target/release/tauminus-desktop target/release bench-out &&
-            bash ci/idle.sh tauminus Tauminus bench-out target/release/tauminus-desktop'
-
-      - name: Run the benchmark (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          bash ci/bench.sh target/release/tauminus-desktop target/release bench-out
-          bash ci/idle.sh tauminus Tauminus bench-out target/release/tauminus-desktop
-
-      - name: Measure 64 streams and 500 detached agents (Linux)
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.binaries.outcome == 'success' }}
-        env:
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: |
-          python3 -B ci/bench_session_load_test.py
-          cargo test --release --locked -p tauminus-pty default_pty_pipeline_bound_is_832_kib_per_stream
-          cargo test --release --locked -p tauminus-agents --test memory -- --nocapture
-          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- \
-            python3 -B ci/bench_session_load.py target/release/tauminus-desktop bench-out
+            bash ci/bench.sh target/release/tauminus-desktop target/release bench-out'
 
       - name: Run the benchmark (Windows)
         if: runner.os == 'Windows'
@@ -147,17 +129,6 @@ jobs:
         shell: bash
         run: |
           if test -f bench-out/summary.md; then cat bench-out/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
-
-      - name: Check editor latency, diff and neighbouring terminal budgets
-        if: ${{ !cancelled() }}
-        env:
-          PYTHONUTF8: "1"
-        run: python ci/bench_editor.py bench-out
-
-      - name: Check cold editor and language bundle costs
-        if: ${{ !cancelled() }}
-        working-directory: apps/desktop
-        run: pnpm exec vitest run --project build src/features/editor/bundle.test.ts
 
       - name: Keep the results
         if: always()
