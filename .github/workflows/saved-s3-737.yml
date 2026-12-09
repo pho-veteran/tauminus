@@ -1,0 +1,32 @@
+name: Saved S3 receiver verification
+on:
+  push:
+    branches: [diagnostic/727-737-pinned-s3]
+permissions:
+  contents: read
+jobs:
+  receivers:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f74d6fc49a8a6def84df69a20a3d8ff2afceb666
+          repository: Auzema/tauminus
+          persist-credentials: false
+      - name: Verify the exact fixture revision
+        run: test "$(git rev-parse HEAD)" = "f74d6fc49a8a6def84df69a20a3d8ff2afceb666"
+      - name: Install fixture dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libudev-dev libayatana-appindicator3-dev librsvg2-dev openssh-server tmux zlib1g-dev xvfb xauth libxkbcommon-dev
+          sudo mkdir -p /run/sshd
+          mkdir -p apps/desktop/dist
+          rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Check the saved vault and captured S3 PUT
+        run: |
+          set -eo pipefail
+          cargo test --locked -p tauminus-desktop --lib ipc_tests::s3_sync -- --color never | tee "$RUNNER_TEMP/s3.txt"
+          grep -Fx 'test ipc_tests::s3_sync::saved_s3_sync_delivers_status_and_the_encrypted_snippet ... ok' "$RUNNER_TEMP/s3.txt"
+          cargo test --locked -p tauminus-sync --lib 's3::' -- --color never
