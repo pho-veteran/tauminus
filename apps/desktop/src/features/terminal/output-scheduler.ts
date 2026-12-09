@@ -60,7 +60,7 @@ export class OutputScheduler {
   readonly #waiting = new Set<Lane>();
   #active: Lane | undefined;
   #scheduled = false;
-  #inputWindow = false;
+  #inputWindow: { lane: Lane | undefined; earliest: number; cancel: () => void } | undefined;
   #bulkGranted = true;
 
   constructor(options: {
@@ -113,16 +113,32 @@ export class OutputScheduler {
     return new Lane(this, write, onParsed, shortTurns);
   }
 
-  /** Leave one refresh interval for input and its echo. One bulk turn must run
-   * before further input can reserve another interval, even under key repeat. */
-  yieldForInput(): void {
+  /** Leave one refresh for input. If its pane has received no output by then,
+   * give the native echo one more refresh to cross into the webview. */
+  yieldForInput(lane: Lane): void {
     if (!this.#bulkGranted || (!this.#active && this.#waiting.size === 0)) return;
     this.#bulkGranted = false;
-    this.#inputWindow = true;
-    this.setTimer(() => {
-      this.#inputWindow = false;
-      this.#schedule();
-    }, 1000 / 60);
+    const frame = 1000 / 60;
+    this.#inputWindow = {
+      lane,
+      earliest: this.now() + frame,
+      cancel: this.setTimer(() => this.#finishInput(), 2 * frame),
+    };
+  }
+
+  receivedOutput(lane: Lane): void {
+    const window = this.#inputWindow;
+    if (!window || window.lane !== lane) return;
+    window.lane = undefined;
+    window.cancel();
+    const remaining = window.earliest - this.now();
+    if (remaining > 0) window.cancel = this.setTimer(() => this.#finishInput(), remaining);
+    else this.#finishInput();
+  }
+
+  #finishInput(): void {
+    this.#inputWindow = undefined;
+    this.#schedule();
   }
 
   /** Whether `lane` holds no turn and waits for none. */
@@ -210,7 +226,7 @@ export class Lane {
   yieldForInput(): void {
     // If this lane needs a bulk grant, delaying it also delays its own echo.
     if (!this.#closed && this.#inFlight === 0 && this.#canWriteDirectly)
-      this.#scheduler.yieldForInput();
+      this.#scheduler.yieldForInput(this);
   }
 
   get hasQueued(): boolean {
@@ -228,6 +244,7 @@ export class Lane {
 
   push(data: Uint8Array): void {
     if (this.#closed || data.byteLength === 0) return;
+    this.#scheduler.receivedOutput(this);
     if (
       this.#canWriteDirectly &&
       (data.byteLength <= this.#scheduler.direct || this.#scheduler.hidden())

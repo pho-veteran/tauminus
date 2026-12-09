@@ -73,6 +73,26 @@ function terminal(scheduler: OutputScheduler, name: string, log: string[], clock
 const bytes = (text: string) => new TextEncoder().encode(text);
 
 describe("OutputScheduler", () => {
+  it.each([true, false])("bounds the quiet input wait when an echo arrives late (%s)", (echo) => {
+    const { scheduler, runTasks, advance } = setup();
+    const log: string[] = [];
+    const flood = terminal(scheduler, "flood", log);
+    const quiet = terminal(scheduler, "quiet", log);
+    const other = terminal(scheduler, "other", log);
+    flood.lane.push(bytes("12345678"));
+    quiet.lane.yieldForInput();
+    advance(20);
+    other.lane.push(bytes("y"));
+    quiet.lane.yieldForInput();
+    runTasks();
+    expect(log).toEqual(["other:y"]);
+    if (echo) quiet.lane.push(bytes("X"));
+    else advance(14);
+    runTasks();
+    expect(log.filter((entry) => entry.startsWith("flood:"))).toEqual(["flood:1234", "flood:5678"]);
+    if (echo) expect(log.indexOf("quiet:X")).toBeLessThan(log.indexOf("flood:1234"));
+  });
+
   it("lets an interactive echo through and resumes the flood even with repeated input", () => {
     const { scheduler, runTasks, advance } = setup();
     const log: string[] = [];
