@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Tauminus contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-name: Compare Windows renderer and phone selectors with fixed grids
+name: Verify automatic software rendering on Windows
 
 on:
   workflow_dispatch:
   push:
-    branches: ["verify/224-windows-fixed-grid"]
+    branches: ["verify/224-windows-software-rendering"]
 permissions: {}
 
 concurrency:
@@ -24,6 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -35,22 +36,53 @@ jobs:
           python -B ci/native_editor_renderer_pair.py --self-test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B -m unittest discover -s ci -p bench_editor_test.py
-      - name: Build one benchmark frontend
+      - name: Select the original product renderer and phone stylesheet
+        run: |
+          if ((git rev-parse 'HEAD^') -ne '5846a7cf2be0e71572ee6693af7b8ab292134b42') { throw "Unexpected comparison parent" }
+          git restore --source='HEAD^' --worktree -- apps/desktop/src/features/terminal/renderer.ts apps/desktop/src/features/terminal/controller.ts apps/desktop/src/app/styles.css
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build the baseline benchmark frontend
         working-directory: apps/desktop
         env:
           VITE_TAUMINUS_BENCH: "1"
           VITE_TAUMINUS_BENCH_EDITOR_FRAMES: "1"
           VITE_TAUMINUS_RENDERER: auto
-        run: pnpm install --frozen-lockfile && pnpm typecheck && pnpm exec vite build --sourcemap hidden
+        run: pnpm install --frozen-lockfile && pnpm exec vite build --sourcemap hidden
       - name: Build the native release bench and PTY workload
         run: >-
           cargo build --release --locked -p tauminus-desktop --features tauri/custom-protocol,bench-session-load,bench-terminal-trace,bench-editor-glyph
           && cargo build --release --locked -p xtask
-      - name: Verify the scoped selectors and native capture handshake
+      - name: Build the candidate from the staged product files
+        shell: pwsh
         env:
-          TAUMINUS_GLYPH_RENDERER: scoped
+          VITE_TAUMINUS_BENCH: "1"
+          VITE_TAUMINUS_BENCH_EDITOR_FRAMES: "1"
+          VITE_TAUMINUS_RENDERER: auto
+        run: |
+          $binaries = New-Item -ItemType Directory trial-binaries
+          Copy-Item target/release/tauminus-desktop.exe "$binaries/control.exe"
+          Copy-Item -Recurse apps/desktop/dist/assets "$binaries/control-assets"
+          git restore --source=HEAD --worktree -- apps/desktop/src/features/terminal/renderer.ts apps/desktop/src/features/terminal/controller.ts apps/desktop/src/app/styles.css
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location apps/desktop
+          pnpm typecheck
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm exec vitest run --project unit src/features/terminal/renderer.test.ts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm exec vite build --sourcemap hidden
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          cargo clean --release -p tauminus-desktop
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked -p tauminus-desktop --features tauri/custom-protocol,bench-session-load,bench-terminal-trace,bench-editor-glyph
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/release/tauminus-desktop.exe "$binaries/candidate.exe"
+          if ((Get-FileHash "$binaries/control.exe").Hash -eq (Get-FileHash "$binaries/candidate.exe").Hash) { throw "Executables must contain different production assets" }
+      - name: Verify the candidate capture handshake
+        env:
+          TAUMINUS_GLYPH_RENDERER: auto
         run: ./ci/native_editor_preflight.ps1
-      - name: Measure three treatments in forward and reverse order
+      - name: Compare the product renderer in both orders
         run: ./ci/native_editor_renderer_pair.ps1
       - name: Check cold editor and language download sizes
         if: ${{ !cancelled() }}
@@ -60,6 +92,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-editor-fixed-grid
+          name: windows-editor-software-rendering
           path: bench-out
           if-no-files-found: error

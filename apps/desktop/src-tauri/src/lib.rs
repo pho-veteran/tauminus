@@ -1544,9 +1544,6 @@ pub fn run() -> anyhow::Result<()> {
     let app = match std::env::var("TAUMINUS_GLYPH_RENDERER").as_deref() {
         Ok("auto") => app.append_invoke_initialization_script(";window.native224Renderer='auto';"),
         Ok("dom") => app.append_invoke_initialization_script(";window.native224Renderer='dom';"),
-        Ok("scoped") => app.append_invoke_initialization_script(
-            ";window.native224Renderer='dom';window.native224ScopedPhone=true;",
-        ),
         Ok(_) => anyhow::bail!("unexpected benchmark terminal renderer"),
         Err(_) => app,
     };

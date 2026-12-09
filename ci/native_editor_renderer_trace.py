@@ -210,7 +210,10 @@ def read(directory):
     def load(name):
         return json.loads((directory / name).read_text(encoding="utf-8-sig"))
     with gzip.open(directory / "native-editor-trace.json.gz", "rt", encoding="utf8") as stream:
-        return analyze(json.load(stream)["traceEvents"], load("native-editor-capture.json"), load("native-editor-frames.json"))
+        trace = json.load(stream)
+    result = analyze(trace["traceEvents"], load("native-editor-capture.json"), load("native-editor-frames.json"))
+    result["gpuAdapter"] = trace["metadata"]["gpu-gl-renderer"]
+    return result
 
 
 if __name__ == "__main__":

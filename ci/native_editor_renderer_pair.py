@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Tauminus contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Keep the renderer and phone-selector contrasts separate at a fixed grid size."""
+"""Compare the baseline and candidate automatic Windows renderer at a fixed grid size."""
 
 from copy import deepcopy
 import json
@@ -10,7 +10,7 @@ import sys
 
 from bench_editor import measure
 
-ORDER = ("1-auto", "2-dom", "3-scoped", "4-scoped", "5-dom", "6-auto")
+ORDER = ("1-control", "2-candidate", "3-candidate", "4-control")
 PHASES = ("start", "beforeFlood", "afterFlood", "beforeTrace", "end")
 
 
@@ -24,11 +24,11 @@ def load(path):
 
 
 def surface(data, requested):
-    check(data["requested"] == ("auto" if requested == "auto" else "dom"), "requested renderer")
+    check(data["requested"] == "auto", "automatic product selection")
     check(data["paneGrids"] == [[32, 16]] * 4, "four fixed native PTYs and xterms")
-    scoped = requested == "scoped"
-    check(data["phoneSelectors"] == {"original": 0 if scoped else 5, "scoped": 5 if scoped else 0}, "active phone-frame selectors")
-    actual = "webgl" if requested == "auto" else "dom"
+    candidate = requested == "candidate"
+    check(data["phoneSelectors"] == {"declared": 5, "active": 0 if candidate else 5}, "active phone-frame selectors")
+    actual = "dom" if candidate else "webgl"
     for phase in PHASES:
         snapshot = data[phase]
         check(snapshot["renderer"] == actual, f"{phase} actual renderer")
@@ -55,6 +55,7 @@ def check_trial(directory, head):
     label = directory.name
     requested = label.split("-")[1]
     report = load(directory / "report.json")
+    terminal_summary = load(directory / "summary.json")
     digest = (directory / "binary.txt").read_text(encoding="utf-8-sig").strip().upper()
     check(re.fullmatch("[A-F0-9]{64}", digest), "release executable SHA-256")
     check((directory / "revisions.txt").read_text(encoding="utf-8-sig").strip() == head, "source revision")
@@ -64,6 +65,7 @@ def check_trial(directory, head):
     frames = load(directory / "native-editor-frames.json")
     capture = load(directory / "native-editor-capture.json")
     presented = load(directory / "native-editor-presentation.json")
+    check("Microsoft Basic Render Driver" in presented["gpuAdapter"], "Windows software rendering adapter")
     check(not capture["trace"]["dataLossOccurred"] and capture["bytes"] == (directory / "native-editor-trace.json.gz").stat().st_size, "complete trace")
     check(len(capture["edits"]) == len(frames["edits"]) == len(presented["samples"]) == 200, "diagnostic count")
     for i, (source, edit, shown) in enumerate(zip(capture["edits"], frames["edits"], presented["samples"])):
@@ -78,8 +80,9 @@ def check_trial(directory, head):
         check(result["inputs"] == 100 and result["matched"] == len(good) > 0, "visible presentation coverage")
         groups[kind] = {**result, "boundsForAll100Ms": rank_bounds(good), "redraws": redraw(capture["redraws"][kind])}
     return {"trial": label, "requested": requested, **adj, "binary": digest, "head": head,
+            "coldStartMs": terminal_summary["coldStartMs"], "terminalFailures": terminal_summary["failures"],
             "browser": report["userAgent"], "reportGrid": report["grid"], "inputs": gate["keys"]["n"],
-            "viewport": report["editorSurface"]["viewport"], "phoneSelectors": report["editorSurface"]["phoneSelectors"],
+            "gpuAdapter": presented["gpuAdapter"], "viewport": report["editorSurface"]["viewport"], "phoneSelectors": report["editorSurface"]["phoneSelectors"],
             "officialKeyP95Ms": gate["keys"]["p95"], "parsedBytes": report["editorSurface"]["parsedBytes"],
             "typingRedraws": redraw(gate["typing"]), "floodRedraws": redraw(gate["cat"]), "trace": groups,
             "status": load(directory / "status.json"), "editorGates": {row[0]: row[-1] for row in measure(report)}}
@@ -88,19 +91,20 @@ def check_trial(directory, head):
 def same_setup(trials):
     check([t["trial"] for t in trials] == list(ORDER), "forward and reverse trial order")
     check(all(t["reportGrid"] == {"cols": 32, "rows": 16} for t in trials), "quiet terminal grid")
-    for field in ("binary", "head", "browser", "cols", "rows", "reportGrid", "viewport"):
+    check(trials[0]["binary"] == trials[3]["binary"] != trials[1]["binary"] == trials[2]["binary"], "ABBA release executable hashes")
+    for field in ("head", "browser", "cols", "rows", "reportGrid", "viewport", "gpuAdapter"):
         check(all(t[field] == trials[0][field] for t in trials), f"a trial changed {field}")
 
 
 def self_test():
     snap = {"renderer": "webgl", "cols": 32, "rows": 16}
     original = {"requested": "auto", "parsedBytes": 100 * 1024**2, **{k: snap.copy() for k in PHASES}}
-    original["phoneSelectors"] = {"original": 5, "scoped": 0}
+    original["phoneSelectors"] = {"declared": 5, "active": 5}
     original["paneGrids"] = [[32, 16]] * 4
-    assert surface(original, "auto") == snap
-    wrong_css = {**original, "phoneSelectors": {"original": 0, "scoped": 5}}
+    assert surface(original, "control") == snap
+    wrong_css = {**original, "phoneSelectors": {"declared": 5, "active": 0}}
     try:
-        surface(wrong_css, "auto")
+        surface(wrong_css, "control")
     except ValueError:
         pass
     else:
@@ -109,18 +113,18 @@ def self_test():
         bad = deepcopy(original)
         bad[phase][field] = value
         try:
-            surface(bad, "auto")
+            surface(bad, "control")
         except ValueError:
             continue
         raise AssertionError("accepted a renderer or grid mismatch")
     bad = {**original, "parsedBytes": original["parsedBytes"] - 1}
     try:
-        surface(bad, "auto")
+        surface(bad, "control")
     except ValueError:
         pass
     else:
         raise AssertionError("accepted short transfer")
-    trials = [{"trial": name, "binary": "0" * 64, "head": "a" * 40, "browser": "WebView2",
+    trials = [{"trial": name, "binary": ("0" if "control" in name else "1") * 64, "head": "a" * 40, "browser": "WebView2", "gpuAdapter": "Microsoft Basic Render Driver",
                "cols": 32, "rows": 16, "viewport": [1024, 768], "reportGrid": {"cols": 32, "rows": 16}} for name in ORDER]
     same_setup(trials)
     trials[-1]["binary"] = "1" * 64

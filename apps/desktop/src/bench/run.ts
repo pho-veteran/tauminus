@@ -370,13 +370,13 @@ export async function scenario(
   };
 }
 
-let nativePhoneSelectors: { original: number; scoped: number } | undefined;
+let nativePhoneSelectors: { declared: number; active: number } | undefined;
 let nativePaneGrids: number[][] | undefined;
 
 export async function runBenchmark(shell: Workbench): Promise<void> {
   if (window.native224Renderer) {
-    const { comparePhoneSelectors } = await import("./native-editor-styles.ts");
-    nativePhoneSelectors = comparePhoneSelectors(!!window.native224ScopedPhone);
+    const { phoneSelectorCounts } = await import("./native-editor-styles.ts");
+    nativePhoneSelectors = phoneSelectorCounts();
   }
   if (window.native224Probe) {
     const { preflight } = await import("./native-editor-trace.ts");

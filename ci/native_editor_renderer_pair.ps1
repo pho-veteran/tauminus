@@ -6,11 +6,11 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') {
   throw 'This comparison moves only the disposable GitHub runner profiles.'
 }
-$states = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'native-224-fixed-grid-profiles')
+$states = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'native-224-software-profile')
 $results = New-Item -ItemType Directory -Force -Path bench-out
 $executable = (Resolve-Path target/release/tauminus-desktop.exe).Path
 $tools = (Resolve-Path target/release).Path
-$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $executable).Hash
+$binaries = (Resolve-Path trial-binaries).Path
 $statuses = @()
 function Save-Profile([string]$trial) {
   $saved = New-Item -ItemType Directory -Path (Join-Path $states $trial)
@@ -28,11 +28,14 @@ function Save-Profile([string]$trial) {
 }
 
 Save-Profile 'preflight'
-foreach ($trial in @('1-auto','2-dom','3-scoped','4-scoped','5-dom','6-auto')) {
+foreach ($trial in @('1-control','2-candidate','3-candidate','4-control')) {
   $kind = $trial.Split('-')[1]
   $out = New-Item -ItemType Directory -Path (Join-Path $results $trial)
-  $env:TAUMINUS_GLYPH_RENDERER = $kind
-  if ((Get-FileHash -Algorithm SHA256 -LiteralPath $executable).Hash -ne $hash) { throw "The release binary changed" }
+  $env:TAUMINUS_GLYPH_RENDERER = 'auto'
+  $source = Join-Path $binaries "$kind.exe"
+  Copy-Item -LiteralPath $source -Destination $executable -Force
+  $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $executable).Hash
+  if ($hash -ne (Get-FileHash -LiteralPath $source).Hash) { throw "Unexpected executable" }
   $env:TAUMINUS_GLYPH_DIR = $out.FullName
   $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $states "webview-$trial"
   $hash | Set-Content -Encoding utf8 "$out/binary.txt"
@@ -49,7 +52,8 @@ foreach ($trial in @('1-auto','2-dom','3-scoped','4-scoped','5-dom','6-auto')) {
     $trace = $LASTEXITCODE
   }
   if ($trace -eq 0) {
-    node apps/desktop/scripts/native-editor-sources.mjs $out.FullName 'apps/desktop/dist/assets'
+    $assets = if ($kind -eq 'control') { "$binaries/control-assets" } else { "apps/desktop/dist/assets" }
+    node apps/desktop/scripts/native-editor-sources.mjs $out.FullName $assets
     $trace = $LASTEXITCODE
   }
   $status = [pscustomobject]@{trial=$trial;native=$native;editor=$editor;trace=$trace;sameRefresh=$sameRefresh}

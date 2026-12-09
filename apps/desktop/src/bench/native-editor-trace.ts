@@ -16,7 +16,6 @@ declare global {
   interface Window {
     native224Probe?: boolean;
     native224Renderer?: "auto" | "dom";
-    native224ScopedPhone?: boolean;
     native224Redraws?: Record<"key" | "span", Awaited<ReturnType<typeof frameWindow>>>;
     native224Nodes?: Node[];
     native224Edits?: NodeEvidence[];
