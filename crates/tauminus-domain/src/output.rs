@@ -14,9 +14,8 @@
 /// - a returned batch is at most `max(F, c)` bytes;
 /// - the internal buffer never holds more than `F` bytes.
 ///
-/// Cost: a chunk of at least `F` bytes pushed onto an empty buffer is returned
-/// without copying. Other bytes are copied twice, into the buffer and into the
-/// exact-size batch, so a push is O(c) time.
+/// Reads of at least F bytes are returned without copying. Other bytes are
+/// copied into the buffer and into the exact-size batch. A push is O(c).
 #[derive(Debug)]
 pub struct OutputBatcher {
     buffer: Vec<u8>,
@@ -34,23 +33,21 @@ impl OutputBatcher {
         }
     }
 
-    /// Adds `chunk`. Returns the batches that are ready, oldest first: none,
-    /// one, or two when the buffered bytes and `chunk` cannot share a batch.
+    /// Adds a read, filling a pending batch before buffering any remainder.
+    /// A read at least as large as the batch size can pass straight through.
     pub fn push(&mut self, chunk: Vec<u8>) -> ReadyBatches {
         let mut ready = ReadyBatches::default();
-        if self.buffer.len() + chunk.len() > self.flush_at && !self.buffer.is_empty() {
+        if chunk.len() >= self.flush_at {
             ready.first = self.take();
-        }
-        if self.buffer.is_empty() && chunk.len() >= self.flush_at {
             ready.push(chunk);
             return ready;
         }
-        self.buffer.extend_from_slice(&chunk);
-        if self.buffer.len() >= self.flush_at {
-            let batch = self.take();
-            if let Some(batch) = batch {
-                ready.push(batch);
-            }
+        let boundary = (self.flush_at - self.buffer.len()).min(chunk.len());
+        let (prefix, remaining) = chunk.split_at(boundary);
+        self.buffer.extend_from_slice(prefix);
+        if self.buffer.len() == self.flush_at {
+            ready.first = self.take();
+            self.buffer.extend_from_slice(remaining);
         }
         ready
     }
@@ -132,11 +129,21 @@ mod tests {
     }
 
     #[test]
-    fn chunk_that_would_overflow_sends_the_buffer_first() {
+    fn a_crossing_read_fills_the_batch_before_buffering_its_suffix() {
         let mut batcher = OutputBatcher::new(4);
         push(&mut batcher, b"abc");
-        assert_eq!(push(&mut batcher, b"de"), vec![b"abc".to_vec()]);
-        assert_eq!(batcher.take(), Some(b"de".to_vec()));
+        assert_eq!(push(&mut batcher, b"de"), vec![b"abcd".to_vec()]);
+        assert_eq!(batcher.take(), Some(b"e".to_vec()));
+    }
+
+    #[test]
+    fn crossing_reads_fill_consecutive_batches_in_order() {
+        let mut batcher = OutputBatcher::new(8);
+        assert!(push(&mut batcher, b"abcde").is_empty());
+        let first = batcher.push(b"fghij".to_vec()).next().unwrap();
+        assert_eq!(first, b"abcdefgh");
+        assert_eq!(push(&mut batcher, b"klmnop"), vec![b"ijklmnop".to_vec()]);
+        assert!(batcher.is_empty());
     }
 
     #[test]
