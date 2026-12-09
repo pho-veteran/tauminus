@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 Tauminus contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Native desktop receivers for issue 226
+on:
+  push:
+    branches: ["verify/226-native-*"]
+permissions:
+  contents: read
+jobs:
+  native:
+    name: Native receivers (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      EXPECTED_TREE: "099c817f8e9e974e305f6f344c92bc0689bb4882"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Identify the exact candidate and fixture-only additions
+        shell: bash
+        run: |
+          set -eu
+          test "$(git rev-parse 'HEAD^^{tree}')" = "$EXPECTED_TREE"
+          git diff --name-only HEAD^ HEAD > "$RUNNER_TEMP/226-fixture-paths"
+          python -c "from pathlib import Path; import os; paths = set((Path(os.environ['RUNNER_TEMP']) / '226-fixture-paths').read_text().splitlines()); assert paths == {'.github/workflows/verify-226-native.yml', 'ci/verification-226/native-receivers.py', 'ci/verification-226/native-receivers.js'}, paths"
+          git show -s --format='%H %T %s' HEAD HEAD^
+      - name: Identify the native platform
+        shell: bash
+        run: |
+          uname -a
+          rustup show active-toolchain
+          rustc --version
+      - name: Run the native directory and publication receivers
+        id: directories
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p tauminus-pty --lib local_fs::transfer_root::tests:: -- --test-threads=1 | tee "$RUNNER_TEMP/226-directory-receivers.log"
+          for name in reopening_a_transfer_part_requires_one_regular_file_name nested_stages_publish_after_releasing_completed_descendant_receipts relative_transfer_directory_addresses_the_selected_objects; do
+            grep -F "test local_fs::transfer_root::tests::$name ... ok" "$RUNNER_TEMP/226-directory-receivers.log"
+          done
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build the frontend and install the receiving-page fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm --filter @tauminus/desktop exec vite build
+          python ci/verification-226/native-receivers.py prepare
+      - name: Build the desktop with its custom protocol
+        run: cargo build --locked -p tauminus-desktop --bin tauminus-desktop --features tauri/custom-protocol
+      - name: Observe the packaged IPC transports and local CSP control
+        run: python ci/verification-226/native-receivers.py run
+      - name: Preserve the native directory test result
+        if: ${{ !cancelled() && steps.directories.outcome == 'failure' }}
+        shell: bash
+        run: exit 1
