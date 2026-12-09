@@ -741,14 +741,27 @@ export async function finishBenchmark(
   },
 ) {
   let editor;
+  let editorFlood:
+    | { parsedBytes: number; renderer: string; cols: number; rows: number }
+    | undefined;
   try {
     const { editorBenchmark } = await import("./editor.tsx");
     const slot = quiet.terminal.element;
     if (!slot) throw new Error("The editor benchmark needs a visible terminal");
     editor = await editorBenchmark(shell, slot, neighbour, async () => {
+      const before = neighbour.outputSeen;
+      const { cols, rows } = neighbour.terminal;
       type(neighbour, "xtask flood text 100 editor");
       if (!(await waitFor(() => floodFinished(neighbour, "editor"), 300_000)))
         throw new Error("The editor's 100 MiB flood did not finish");
+      if (cols !== neighbour.terminal.cols || rows !== neighbour.terminal.rows)
+        throw new Error("The terminal grid changed during the 100 MiB flood");
+      editorFlood = {
+        parsedBytes: neighbour.outputSeen - before,
+        renderer: neighbour.rendererKind,
+        cols,
+        rows,
+      };
     });
   } catch (error) {
     editor = { error: error instanceof Error ? error.message : String(error) };
@@ -756,6 +769,7 @@ export async function finishBenchmark(
   const report = {
     ...terminal,
     editor,
+    editorFlood,
     userAgent: navigator.userAgent,
     grid: { cols: quiet.terminal.cols, rows: quiet.terminal.rows },
     spinnerMode: "animated",

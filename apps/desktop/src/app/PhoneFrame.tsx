@@ -95,6 +95,9 @@ export function PhoneFrame({
     if (!statusBar) return undefined;
     // The toast stack is rendered outside the frame. Reserve each row of status actions.
     const root = statusBar.ownerDocument.documentElement;
+    // Portals use phone styles while this frame is mounted. Terminal row updates can then
+    // redraw without making the browser search the document for a phone frame.
+    root.setAttribute("data-phone-frame", "");
     const measure = () => {
       root.style.setProperty(
         "--tm-phone-status-height",
@@ -107,6 +110,7 @@ export function PhoneFrame({
     return () => {
       observer.disconnect();
       root.style.removeProperty("--tm-phone-status-height");
+      root.removeAttribute("data-phone-frame");
     };
   }, []);
   return (

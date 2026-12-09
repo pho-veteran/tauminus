@@ -8,6 +8,7 @@ test("keeps the terminal command line across a frame switch and tab navigation",
   page,
 }) => {
   await page.goto("/");
+  await expect(page.locator("html")).not.toHaveAttribute("data-phone-frame");
   const rows = page.locator("[data-work-area] .xterm-rows");
   await expect(rows).toContainText("$");
   await page.locator("[data-work-area] .xterm-screen").click();
@@ -16,6 +17,7 @@ test("keeps the terminal command line across a frame switch and tab navigation",
   await page.setViewportSize({ width: 390, height: 844 });
   const nav = page.getByRole("navigation", { name: "Workspace views" });
   const buttons = nav.getByRole("button");
+  await expect(page.locator("html")).toHaveAttribute("data-phone-frame", "");
   await expect(buttons).toHaveText(["Terminal", "Agents", "Hosts", "More"]);
   const sizes = await buttons.evaluateAll((tabs) =>
     tabs.map((tab) => {
@@ -44,6 +46,7 @@ test("keeps the terminal command line across a frame switch and tab navigation",
   await expect(rows).toContainText("echo resize-");
   await page.setViewportSize({ width: 760, height: 844 });
   await expect(nav).toHaveCount(0);
+  await expect(page.locator("html")).not.toHaveAttribute("data-phone-frame");
   await page.locator("[data-work-area] .xterm-screen").click();
   await page.keyboard.type("kept");
   await page.keyboard.press("Enter");
@@ -153,7 +156,9 @@ test.describe("phone touch targets", () => {
       .getByRole("banner")
       .getByRole("button", { name: /Show \d+ tabs?/u })
       .tap();
-    await auditPhoneControls(page.getByRole("dialog", { name: /Tabs in/u }));
+    const tabs = page.getByRole("dialog", { name: /Tabs in/u });
+    expect(await tabs.evaluate((dialog) => dialog.closest(".tm-phone-frame") === null)).toBe(true);
+    await auditPhoneControls(tabs);
   });
 });
 

@@ -3,8 +3,10 @@
 
 import "@/app/styles.css";
 import { expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import { Sheet } from "@/design/Sheet.tsx";
 import { ToastProvider, useToast } from "@/design/Toast.tsx";
 import { PhoneFrame, type PhoneTab } from "./PhoneFrame.tsx";
 
@@ -12,6 +14,32 @@ function Notice() {
   const toast = useToast();
   return <button onClick={() => toast("Save failed", { kind: "error" })}>Show notice</button>;
 }
+
+it("applies phone touch targets to an open portal only while the frame is mounted", async () => {
+  const tree = (phone: boolean) => (
+    <>
+      {phone && (
+        <PhoneFrame active="Terminal" header="Terminal" needsInput={0} onNavigate={() => {}}>
+          Terminal
+        </PhoneFrame>
+      )}
+      <Sheet label="Open actions" onClose={() => {}}>
+        <button>Portal action</button>
+      </Sheet>
+    </>
+  );
+  const view = await render(tree(false));
+  const action = page.getByRole("button", { name: "Portal action" }).element();
+  const sizes = () => [getComputedStyle(action).minWidth, getComputedStyle(action).minHeight];
+  const desktop = sizes();
+  expect(desktop).not.toEqual(["44px", "44px"]);
+  await view.rerender(tree(true));
+  expect(action.closest(".tm-phone-frame")).toBeNull();
+  expect(sizes()).toEqual(["44px", "44px"]);
+  await view.rerender(tree(false));
+  expect(sizes()).toEqual(desktop);
+  expect(document.documentElement.hasAttribute("data-phone-frame")).toBe(false);
+});
 
 it("announces the Needs input count and keeps a toast above a growing status bar", async () => {
   const pick = vi.fn<(tab: PhoneTab) => void>();

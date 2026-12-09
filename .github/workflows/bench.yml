@@ -9,12 +9,12 @@
 # measures Tauminus idle. It runs by hand, or when the
 # benchmark itself changes: a run takes about half an hour per platform.
 
-name: Measure active neighbouring terminal redraws
+name: Compare phone selectors in macOS DOM terminal floods
 
 on:
   workflow_dispatch:
   push:
-    branches: ["verify/224-active-terminal"]
+    branches: ["verify/224-macos-dom-phone-style"]
 
 permissions: {}
 
@@ -29,20 +29,17 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
-        renderer: [auto]
-        # macOS uses WebGL by default; the DOM run shows what the VM's GPU costs.
-        include:
-          - os: macos-latest
-            renderer: dom
+        os: [macos-latest]
+        renderer: [dom]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 150
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Test budget gates
         run: python ci/bench_summary_test.py
@@ -70,6 +67,14 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
+      - name: Select the original phone styles for the control binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse 'HEAD^')" = f81d508f0b2202bf187f924fa0776e917021c414
+          python3 -B ci/native_editor_dom_pair.py self-test
+          git restore --source='HEAD^' --worktree -- apps/desktop/src/app/PhoneFrame.tsx apps/desktop/src/design/phone.css
       - name: Build the benchmark frontend
         shell: bash
         env:
@@ -99,9 +104,26 @@ jobs:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash ci/bench.sh target/release/tauminus-desktop target/release bench-out
 
-      - name: Run the benchmark (macOS)
-        if: runner.os == 'macOS'
-        run: bash ci/bench.sh target/release/tauminus-desktop target/release bench-out
+      - name: Build the comparison executable with the same flags
+        shell: bash
+        env:
+          VITE_TAUMINUS_BENCH: "1"
+          VITE_TAUMINUS_BENCH_EDITOR_FRAMES: "1"
+          VITE_TAUMINUS_RENDERER: dom
+        run: |
+          set -euo pipefail
+          mkdir trial-binaries
+          cp target/release/tauminus-desktop trial-binaries/control
+          git restore --source=HEAD --worktree -- apps/desktop/src/app/PhoneFrame.tsx apps/desktop/src/design/phone.css
+          (cd apps/desktop && pnpm exec vite build)
+          cargo clean --release -p tauminus-desktop
+          cargo build --release --locked -p tauminus-desktop --features tauri/custom-protocol,bench-session-load,bench-terminal-trace
+          cp target/release/tauminus-desktop trial-binaries/candidate
+          test "$(shasum -a 256 trial-binaries/control | cut -d' ' -f1)" != "$(shasum -a 256 trial-binaries/candidate | cut -d' ' -f1)"
+      - name: Measure the complete native workloads in both orders
+        env:
+          VITE_TAUMINUS_RENDERER: dom
+        run: python3 -B ci/native_editor_dom_pair.py run
 
       - name: Run the benchmark (Windows)
         if: runner.os == 'Windows'
@@ -116,16 +138,17 @@ jobs:
         run: |
           if test -f bench-out/summary.md; then cat bench-out/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
 
-      - name: Check editor latency, diff and neighbouring terminal budgets
-        if: ${{ !cancelled() }}
-        env:
-          PYTHONUTF8: "1"
-        run: python ci/bench_editor.py bench-out
-
       - name: Check cold editor and language bundle costs
         if: ${{ !cancelled() }}
         working-directory: apps/desktop
         run: pnpm exec vitest run --project build src/features/editor/bundle.test.ts
+
+      - name: Check phone portal styles after mounting and leaving the frame
+        if: ${{ !cancelled() }}
+        working-directory: apps/desktop
+        run: |
+          pnpm exec playwright install chromium
+          pnpm exec vitest run --project browser src/app/PhoneFrame.test.tsx
 
       - name: Record tested revision and runner
         if: always()
@@ -139,7 +162,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bench-${{ matrix.os }}-${{ matrix.renderer }}
+          name: native-editor-macos-dom-phone-style-abba
           path: bench-out
           if-no-files-found: ignore
 

@@ -4,11 +4,11 @@
  */
 
 /* Sheets and status flyouts render under document.body, outside the phone frame. */
-:root:has(.tm-phone-frame) {
+:root[data-phone-frame] {
   --tm-touch-target: 44px;
 }
 
-:where(.tm-phone-frame, :root:has(.tm-phone-frame) :is(.tm-sheet, .tm-status-flyout))
+:where(.tm-phone-frame, :root[data-phone-frame] :is(.tm-sheet, .tm-status-flyout))
   :where(button:not(.tm-switch), [role="button"], [role="tab"]) {
   min-width: var(--tm-touch-target);
   min-height: var(--tm-touch-target);
@@ -125,16 +125,16 @@
 }
 
 /* Keep the opened permission list above the toast announcing the same call. */
-:root:has(.tm-phone-frame) .tm-status-flyout {
+:root[data-phone-frame] .tm-status-flyout {
   z-index: 81;
 }
 
 /* Keep the inset corners of each touch target inside its clickable shape. */
-:root:has(.tm-phone-frame) .tm-status-flyout .tm-flyout-row {
+:root[data-phone-frame] .tm-status-flyout .tm-flyout-row {
   border-radius: 2px;
 }
 
-:root:has(.tm-phone-frame) .tm-toasts {
+:root[data-phone-frame] .tm-toasts {
   bottom: calc(
     var(--tm-phone-nav-height) + env(safe-area-inset-bottom) + var(--tm-phone-status-height, 0px) +
       var(--tm-space-4)
