@@ -54,8 +54,14 @@ kernel=$(uname)
 if [ "$kernel" = Darwin ]; then
   # The throwaway runner only: no App Nap for any app, as for a frontmost one.
   defaults write NSGlobalDomain NSAppSleepDisabled -bool YES
-  # Record the mode and power policy before timing the app. Some virtual displays omit the refresh rate.
-  { system_profiler SPDisplaysDataType; pmset -g; } > "$out/display-power.txt" 2>&1 || true
+  # Some virtual displays omit their mode from system_profiler. Sample the native
+  # display clock before launching the app so the sampler cannot affect its frames.
+  {
+    uname -m
+    system_profiler SPDisplaysDataType
+    xcrun swift "$(dirname "$0")/bench_display.swift"
+    pmset -g
+  } > "$out/display-power.txt" 2>&1 || true
 fi
 export TAUMINUS_BENCH_OUT="$out/report.json"
 export TAUMINUS_LOG="${TAUMINUS_LOG:-debug,russh=info}"

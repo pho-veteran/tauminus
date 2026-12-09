@@ -57,6 +57,9 @@ const INPUT_QUEUE: usize = 64;
 /// still in the PTY before reporting the exit.
 const EXIT_DRAIN: Duration = Duration::from_millis(200);
 
+#[cfg(feature = "bench-terminal-trace")]
+pub mod bench_probe;
+
 pub use local_fs::{
     LocalCopyStage, LocalProjectFs, TransferDirectory, create_download_stage,
     local_replacement_supported, move_local_exclusive, publish_download_replacement,
@@ -314,6 +317,8 @@ fn read_loop(
         match reader.read(&mut buffer) {
             Ok(0) => return,
             Ok(n) => {
+                #[cfg(feature = "bench-terminal-trace")]
+                bench_probe::read(&readiness.bench_echo, &buffer[..n]);
                 if events
                     .blocking_send(TerminalEvent::Output(buffer[..n].to_vec()))
                     .is_err()
@@ -351,7 +356,15 @@ fn write_loop(
             }
             // A local shell speaks the system's UTF-8.
             TerminalInput::Text(text) => {
-                write_input(&mut writer, text.as_bytes(), delivery.as_ref(), readiness)
+                #[cfg(feature = "bench-terminal-trace")]
+                let marker = bench_probe::arm(&readiness.bench_echo, text.as_bytes());
+                let result =
+                    write_input(&mut writer, text.as_bytes(), delivery.as_ref(), readiness);
+                #[cfg(feature = "bench-terminal-trace")]
+                if result.is_ok() {
+                    bench_probe::written(marker);
+                }
+                result
             }
             // Wiped when it drops, after the write.
             TerminalInput::Secret(secret) | TerminalInput::ControlLine(secret) => {
@@ -387,6 +400,8 @@ fn write_loop(
 /// input pipe's write end. Ordinary writes wait outside the gate.
 #[derive(Clone, Default)]
 struct PtyReadiness {
+    #[cfg(feature = "bench-terminal-trace")]
+    bench_echo: Arc<std::sync::atomic::AtomicU64>,
     #[cfg(unix)]
     descriptor: Option<Arc<std::os::fd::OwnedFd>>,
     #[cfg(windows)]
@@ -405,12 +420,18 @@ impl PtyReadiness {
             fcntl(fd, FcntlArg::F_SETFL(flags | OFlag::O_NONBLOCK)).ok()?;
             Some(Arc::new(file))
         });
-        Self { descriptor }
+        Self {
+            descriptor,
+            #[cfg(feature = "bench-terminal-trace")]
+            bench_echo: Default::default(),
+        }
     }
 
     #[cfg(windows)]
     fn new(master: &dyn MasterPty) -> Self {
         Self {
+            #[cfg(feature = "bench-terminal-trace")]
+            bench_echo: Default::default(),
             immediate: master.set_input_nonblocking().is_ok(),
         }
     }
