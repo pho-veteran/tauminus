@@ -193,10 +193,11 @@ jobs:
               failures.extend(summary["failures"])
               reports.append(report)
               lines = re.sub(r"\x1b\[[0-9;]*m", "", (folder/"app.log").read_text(errors="replace"))
-              calibrations = re.findall(r"bench echo calibration channel=(\d+) sequence=(\d+) native_ms=([0-9.]+) ack_calls=(\d+) ack_bytes=(\d+)", lines)
+              number = r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)"
+              calibrations = re.findall(r"bench echo calibration channel=(\d+) sequence=(\d+) native_ms="+number+r" ack_calls=(\d+) ack_bytes=(\d+)", lines)
               assert len(calibrations) >= 10 and int(calibrations[-1][3]) > int(calibrations[0][3])
               def events(label):
-                  return {(int(i),int(j)):float(t) for i,j,t in re.findall(re.escape(label)+r" sequence=(\d+) index=(\d+) native_ms=([0-9.]+)",lines)}
+                  return {(int(i),int(j)):float(t) for i,j,t in re.findall(re.escape(label)+r" sequence=(\d+) index=(\d+) native_ms="+number+r"(?=\s|$)",lines)}
               entered = events("bench quiet input entered")
               written = events("bench quiet PTY write returned")
               read = events("bench quiet PTY echo read")
