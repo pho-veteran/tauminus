@@ -1389,6 +1389,46 @@ describe("TerminalController with TerminalView", () => {
     consoleError.mockRestore();
   });
 
+  it.each([
+    { mac: true, renderer: "webgl" as const, startsWithEcho: true },
+    { mac: true, renderer: "dom" as const, startsWithEcho: false },
+    { mac: false, renderer: "webgl" as const, startsWithEcho: true },
+  ])(
+    "schedules a neighboring flood on $renderer with mac=$mac during input",
+    async ({ mac, renderer, startsWithEcho }) => {
+      const tasks: (() => void)[] = [];
+      const output = new OutputScheduler({
+        slice: 1024,
+        direct: 4096,
+        turnMs: 6,
+        stallMs: 100,
+        post: (task) => tasks.push(task),
+        setTimer: () => () => {},
+      });
+      const { sessions, controller } = setup({ mac, renderer, output });
+      await mount(controller);
+      sessions.resolveOpen();
+      await expect.poll(() => controller.rendererKind).toBe(renderer);
+      await expect.poll(() => controller.status.kind).toBe("running");
+      const floodChunks: number[] = [];
+      const flood = output.lane(
+        (chunk, finishChunk) => {
+          floodChunks.push(chunk.byteLength);
+          finishChunk();
+        },
+        () => {},
+      );
+      flood.push(new Uint8Array(8192));
+      controller.terminal.input("X", true);
+      while (tasks.length) tasks.shift()!();
+      expect(floodChunks.length > 0).toBe(!mac);
+      sessions.events.onOutput(new Uint8Array([88]));
+      while (tasks.length) tasks.shift()!();
+      expect(floodChunks.length > 0).toBe(startsWithEcho);
+      flood.close();
+    },
+  );
+
   it(
     "keeps rendering on the DOM renderer after the WebGL context is lost",
     { timeout: 10_000 },
