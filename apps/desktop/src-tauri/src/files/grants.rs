@@ -99,8 +99,98 @@ pub(crate) struct TransferGrants {
 #[derive(Default)]
 pub(super) struct TransferPlan {
     selections: Mutex<Vec<Arc<Selection>>>,
+    // A read-only receipt can recover a job ID after its IPC response is lost.
+    // Keep one bounded entry per in-flight or unacknowledged enqueue.
+    receipts: Mutex<std::collections::HashMap<u32, Option<Result<u32, CommandError>>>>,
     // A private directory belongs only to the plan that created its queue row.
     stages: Mutex<std::collections::HashMap<u64, Option<std::sync::Weak<TransferDirectory>>>>,
+}
+
+impl TransferPlan {
+    pub(super) fn begin_enqueue(&self, operation: Option<u32>) -> Result<(), CommandError> {
+        let Some(operation) = operation else {
+            return Ok(());
+        };
+        let mut receipts = self
+            .receipts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if operation == 0 || receipts.contains_key(&operation) {
+            return Err(invalid("The transfer operation ID has already been used"));
+        }
+        if receipts.len() >= 256 {
+            return Err(CommandError::new(
+                ErrorCode::Busy,
+                "Too many outstanding transfer receipts",
+            ));
+        }
+        receipts.insert(operation, None);
+        Ok(())
+    }
+
+    pub(super) fn finish_enqueue(
+        &self,
+        operation: Option<u32>,
+        result: Result<u32, CommandError>,
+    ) -> Result<u32, CommandError> {
+        if let Some(operation) = operation {
+            let mut receipts = self
+                .receipts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(held) = receipts.get_mut(&operation) {
+                *held = Some(match &result {
+                    Ok(id) => Ok(*id),
+                    Err(error) => {
+                        let mut end = error.message.len().min(1024);
+                        while !error.message.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        Err(CommandError {
+                            code: error.code,
+                            class: error.class,
+                            message: error.message[..end].to_owned(),
+                        })
+                    }
+                });
+            }
+        }
+        result
+    }
+
+    pub(super) fn receipt(
+        &self,
+        operation: u32,
+        acknowledge: bool,
+    ) -> Result<Option<u32>, CommandError> {
+        let mut receipts = self
+            .receipts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if acknowledge {
+            if receipts.get(&operation).is_some_and(Option::is_some) {
+                receipts.remove(&operation);
+            }
+            return Ok(None);
+        }
+        receipts.get(&operation).cloned().flatten().transpose()
+    }
+}
+
+/// Reads or acknowledges an existing enqueue receipt; this command never starts work.
+#[tauri::command]
+#[specta::specta]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri injects state into commands"
+)]
+pub(crate) fn transfer_receipt(
+    grants: State<'_, TransferGrants>,
+    plan: u32,
+    operation: u32,
+    acknowledge: bool,
+) -> Result<Option<u32>, CommandError> {
+    grants.plan(plan)?.receipt(operation, acknowledge)
 }
 
 fn unavailable() -> CommandError {
@@ -794,6 +884,30 @@ async fn approved_selection(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn enqueue_receipts_belong_to_one_plan_and_remain_bounded() {
+        let first = super::TransferPlan::default();
+        let other = super::TransferPlan::default();
+        first.begin_enqueue(Some(1)).unwrap();
+        assert!(first.begin_enqueue(Some(1)).is_err());
+        assert_eq!(first.receipt(1, true).unwrap(), None);
+        assert_eq!(first.finish_enqueue(Some(1), Ok(42)).unwrap(), 42);
+        assert_eq!(first.receipt(1, false).unwrap(), Some(42));
+        assert_eq!(other.receipt(1, false).unwrap(), None);
+        for id in 2..=256 {
+            first.begin_enqueue(Some(id)).unwrap();
+        }
+        assert!(first.begin_enqueue(Some(257)).is_err());
+        assert_eq!(first.receipt(1, true).unwrap(), None);
+        assert_eq!(first.receipt(1, false).unwrap(), None);
+        first.begin_enqueue(Some(257)).unwrap();
+        let failure = super::invalid("fixture refused");
+        assert!(first.finish_enqueue(Some(257), Err(failure)).is_err());
+        assert_eq!(
+            first.receipt(257, false).unwrap_err().message,
+            "fixture refused"
+        );
+    }
     use super::*;
 
     fn notes(name: &str, access: TransferAccess) -> Selection {
