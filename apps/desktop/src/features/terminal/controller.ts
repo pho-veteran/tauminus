@@ -1220,7 +1220,20 @@ export class TerminalController {
         if (raw.includes("\u0003")) this.cancelZmodem();
         return;
       }
-      if (fromUser && this.#mac && this.rendererKind === "dom") this.#output.yieldForInput();
+      if (fromUser && this.#mac) {
+        if (this.rendererKind === "dom") this.#output.yieldForInput();
+        else if (this.outputSettled) {
+          this.#output.expectEchoPaint((painted) => {
+            if (this.rendererKind !== "webgl") return undefined;
+            const buffer = this.terminal.buffer.active;
+            const row = buffer.baseY + buffer.cursorY - buffer.viewportY;
+            if (row < 0 || row >= this.terminal.rows) return undefined;
+            return this.terminal.onRender(({ start, end }) => {
+              if (start <= row && row <= end) painted();
+            });
+          });
+        }
+      }
       const data = defusePaste(raw);
       if (!this.#accepting || data === "\u0003") {
         this.#clearGhost();

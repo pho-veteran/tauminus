@@ -1390,6 +1390,64 @@ describe("TerminalController with TerminalView", () => {
     consoleError.mockRestore();
   });
 
+  it.each([
+    { mac: true, renderer: "webgl" as const, before: 4, pending: 4, after: 8 },
+    { mac: true, renderer: "dom" as const, before: 0, pending: 0, after: 0 },
+    { mac: false, renderer: "webgl" as const, before: 4, pending: 8, after: 12 },
+  ])(
+    "schedules bulk work around an echo render on $renderer with mac=$mac",
+    async ({ mac, renderer, before, pending, after }) => {
+      const tasks: (() => void)[] = [];
+      let at = 0;
+      const output = new OutputScheduler({
+        slice: 1024,
+        direct: 4096,
+        turnMs: 6,
+        stallMs: 100,
+        now: () => at,
+        post: (task) => tasks.push(task),
+        setTimer: () => () => {},
+      });
+      const { sessions, controller } = setup({ mac, renderer, output });
+      await mount(controller);
+      sessions.resolveOpen();
+      await expect.poll(() => controller.status.kind).toBe("running");
+      await expect.poll(() => controller.rendererKind).toBe(renderer);
+      let floodBytes = 0;
+      const flood = output.lane(
+        (_chunk, done) => {
+          at += 2;
+          done();
+        },
+        (n) => {
+          floodBytes += n;
+        },
+      );
+      try {
+        flood.push(new Uint8Array(32 * 1024));
+        controller.terminal.input("X", true);
+        tasks.shift()?.();
+        expect(floodBytes).toBe(before * 1024);
+        const painted = new Promise<void>((resolve) => {
+          const sub = controller.terminal.onRender(() => {
+            if (controller.terminal.buffer.active.getLine(0)?.getCell(0)?.getChars() !== "X")
+              return;
+            sub.dispose();
+            resolve();
+          });
+        });
+        sessions.events.onOutput(new Uint8Array([88]));
+        tasks.shift()?.();
+        expect(floodBytes).toBe(pending * 1024);
+        await painted;
+        tasks.shift()?.();
+        expect(floodBytes).toBe(after * 1024);
+      } finally {
+        flood.close();
+      }
+    },
+  );
+
   it(
     "keeps rendering on the DOM renderer after the WebGL context is lost",
     { timeout: 10_000 },

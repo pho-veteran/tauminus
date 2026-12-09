@@ -112,6 +112,83 @@ describe("OutputScheduler", () => {
     },
   );
 
+  it.each(["render", "timeout", "close"] as const)(
+    "lets the bulk parser run until a quiet echo is parsed and resumes on %s",
+    (finish) => {
+      const { scheduler, runOne, runTasks, clock, advance } = setup();
+      const log: string[] = [];
+      const flood = terminal(scheduler, "flood", log, clock);
+      const other = terminal(scheduler, "other", log, clock);
+      const quiet = terminal(scheduler, "quiet", log, clock);
+      let painted: (() => void) | undefined;
+      const watch = (done: () => void) => {
+        painted = done;
+        return {
+          dispose: () => {
+            painted = undefined;
+          },
+        };
+      };
+      flood.lane.push(bytes("f".repeat(40)));
+      other.lane.push(bytes("oooooooo"));
+      quiet.lane.expectEchoPaint(watch);
+      runOne();
+      flood.parseOne(1);
+      quiet.lane.push(bytes(""));
+      quiet.lane.push(bytes("X"));
+      flood.parseOne(1);
+      expect(painted).toBeUndefined();
+      expect(log).toEqual(["flood:ffff", "flood:ffff", "flood:ffff", "quiet:X", "flood:ffff"]);
+      quiet.parseOne();
+      expect(quiet.parsedBytes).toEqual([1]);
+      expect(painted).toBeTypeOf("function");
+      // Already submitted chunks still acknowledge their bytes. New chunks wait for paint.
+      flood.parseAll(1);
+      runTasks();
+      expect(log).toHaveLength(5);
+      expect(flood.parsedBytes).toEqual([4, 4, 4, 4]);
+      if (finish === "render") painted!();
+      else if (finish === "close") quiet.lane.close();
+      else advance(34);
+      expect(painted).toBeUndefined();
+      // Key repeat cannot reserve a second interval ahead of the queued neighbor.
+      quiet.lane.expectEchoPaint(watch);
+      quiet.lane.push(bytes("Y"));
+      quiet.parseAll();
+      expect(painted).toBeUndefined();
+      runOne();
+      expect(log.slice(-2)).toEqual(["other:oooo", "other:oooo"]);
+    },
+  );
+
+  it.each(["busy", "large", "expired", "hidden"] as const)(
+    "keeps the ordinary schedule for %s output after input",
+    (kind) => {
+      const { scheduler, runTasks, advance, page } = setup();
+      const log: string[] = [];
+      const flood = terminal(scheduler, "flood", log);
+      const typing = terminal(scheduler, "typing", log);
+      if (kind === "busy") typing.lane.push(bytes("abcd"));
+      flood.lane.push(bytes("ffffffff"));
+      let paints = 0;
+      typing.lane.expectEchoPaint(() => {
+        paints++;
+        return { dispose: () => {} };
+      });
+      if (kind === "expired") advance(251);
+      page.hidden = kind === "hidden";
+      typing.lane.push(bytes(kind === "large" ? "abcdefgh" : "X"));
+      runTasks();
+      typing.parseAll();
+      flood.parseAll();
+      runTasks();
+      typing.parseAll();
+      flood.parseAll();
+      expect(paints).toBe(0);
+      expect(flood.parsedBytes).toEqual([4, 4]);
+    },
+  );
+
   it("uses the current renderer's bulk budget at the start of each turn", () => {
     const { scheduler, runOne, clock } = setup();
     let short = true;

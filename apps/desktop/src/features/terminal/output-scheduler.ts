@@ -62,6 +62,7 @@ export class OutputScheduler {
   #scheduled = false;
   #inputWindow = false;
   #bulkGranted = true;
+  #paint: { lane: Lane; finish: () => void } | undefined;
 
   constructor(options: {
     slice: number;
@@ -125,6 +126,36 @@ export class OutputScheduler {
     }, 1000 / 60);
   }
 
+  get waitingForPaint(): boolean {
+    return this.#paint !== undefined;
+  }
+
+  /** Give the quiet pane's next render a chance before parsing more bulk output.
+   * The fallback also releases a pane whose renderer never draws that row. */
+  yieldForPaint(lane: Lane, watch: WatchPaint): void {
+    if (!this.#bulkGranted || (!this.#active && this.#waiting.size === 0) || this.hidden()) return;
+    let listener: ReturnType<WatchPaint>;
+    const paint = {
+      lane,
+      finish: () => {
+        if (this.#paint !== paint) return;
+        this.#paint = undefined;
+        cancelTimeout();
+        listener?.dispose();
+        this.#schedule();
+      },
+    };
+    const cancelTimeout = this.setTimer(paint.finish, 2 * (1000 / 60));
+    this.#bulkGranted = false;
+    this.#paint = paint;
+    try {
+      listener = watch(paint.finish);
+    } finally {
+      if (!listener) paint.finish();
+      else if (this.#paint !== paint) listener.dispose();
+    }
+  }
+
   /** Whether `lane` holds no turn and waits for none. */
   isIdle(lane: Lane): boolean {
     return this.#active !== lane && !this.#waiting.has(lane);
@@ -140,6 +171,7 @@ export class OutputScheduler {
   /** Ends `lane`'s turn, or takes it out of the line. */
   release(lane: Lane): void {
     this.#waiting.delete(lane);
+    if (this.#paint?.lane === lane) this.#paint.finish();
     if (this.#active !== lane) return;
     this.#active = undefined;
     if (lane.ready) this.#waiting.add(lane);
@@ -147,7 +179,14 @@ export class OutputScheduler {
   }
 
   #schedule(): void {
-    if (this.#scheduled || this.#active || this.#inputWindow || this.#waiting.size === 0) return;
+    if (
+      this.#scheduled ||
+      this.#active ||
+      this.#inputWindow ||
+      this.#paint ||
+      this.#waiting.size === 0
+    )
+      return;
     this.#scheduled = true;
     this.#post(() => {
       this.#scheduled = false;
@@ -156,7 +195,7 @@ export class OutputScheduler {
   }
 
   #grant(): void {
-    if (this.#active || this.#inputWindow) return;
+    if (this.#active || this.#inputWindow || this.#paint) return;
     const next = this.#waiting.values().next();
     if (next.done) return;
     const lane = next.value;
@@ -169,6 +208,8 @@ export class OutputScheduler {
 
 /** Chunks a turn keeps with xterm.js at once. */
 const IN_FLIGHT = 2;
+
+type WatchPaint = (painted: () => void) => { dispose: () => void } | undefined;
 
 /** One terminal's queue of output on its way to xterm.js. */
 export class Lane {
@@ -202,6 +243,7 @@ export class Lane {
       }
     | undefined;
   #closed = false;
+  #nextEcho: { watch: WatchPaint; until: number } | undefined;
 
   constructor(
     scheduler: OutputScheduler,
@@ -221,6 +263,12 @@ export class Lane {
       this.#scheduler.yieldForInput();
   }
 
+  /** Only the first small output after input to a previously quiet pane qualifies. */
+  expectEchoPaint(watch: WatchPaint): void {
+    if (!this.#closed && !this.#inFlight && this.#canWriteDirectly)
+      this.#nextEcho = { watch, until: this.#scheduler.now() + this.#scheduler.stallMs };
+  }
+
   get hasQueued(): boolean {
     return this.#head < this.#chunks.length;
   }
@@ -236,12 +284,23 @@ export class Lane {
 
   push(data: Uint8Array): void {
     if (this.#closed || data.byteLength === 0) return;
+    const echo = this.#nextEcho;
+    this.#nextEcho = undefined;
     if (
       this.#canWriteDirectly &&
       (data.byteLength <= this.#scheduler.direct || this.#scheduler.hidden())
     ) {
       this.#write(data, () => {
-        if (!this.#closed) this.#onParsed(data.byteLength);
+        if (this.#closed) return;
+        this.#onParsed(data.byteLength);
+        if (
+          echo &&
+          !this.#closed &&
+          this.#canWriteDirectly &&
+          data.byteLength <= this.#scheduler.direct &&
+          this.#scheduler.now() < echo.until
+        )
+          this.#scheduler.yieldForPaint(this, echo.watch);
       });
       return;
     }
@@ -272,6 +331,7 @@ export class Lane {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#nextEcho = undefined;
     this.#chunks = [];
     this.#head = 0;
     this.#endTurn();
@@ -328,7 +388,7 @@ export class Lane {
     const at = this.#scheduler.now();
     turn.progress = at;
     turn.started ??= at;
-    if (at - turn.started < turn.budgetMs) {
+    if (!this.#scheduler.waitingForPaint && at - turn.started < turn.budgetMs) {
       if (this.hasQueued) {
         this.#sendNext();
         return;
