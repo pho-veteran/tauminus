@@ -9,31 +9,13 @@
 # measures Tauminus idle. It runs by hand, or when the
 # benchmark itself changes: a run takes about half an hour per platform.
 
-name: Bench
+name: Compare caret text updates in native WebView2
 
 on:
   workflow_dispatch:
   # An opt-in bench branch also runs on a fork before the workflow is indexed for dispatch.
   push:
-    branches: ["ci/224-windows-glyph"]
-  # Also when the benchmark itself changes, so a change to it is seen to run.
-  pull_request:
-    paths:
-      - .github/workflows/bench.yml
-      - ci/bench*
-      - ci/idle.sh
-      - apps/desktop/src/bench/**
-      - apps/desktop/src-tauri/src/agents.rs
-      - apps/desktop/src-tauri/src/agents/session_load.rs
-      - crates/tauminus-pty/src/**
-      - crates/tauminus-app/src/agents.rs
-      - crates/tauminus-app/src/session.rs
-      - crates/tauminus-app/src/host_links.rs
-      - crates/tauminus-agents/src/journal.rs
-      - apps/desktop/src/features/editor/**
-      - apps/desktop/src/features/inspector/*iff*
-      - xtask/src/flood.rs
-
+    branches: ["verify/224-caret-text-node"]
 permissions: {}
 
 concurrency:
@@ -49,13 +31,14 @@ jobs:
         os: [windows-latest]
         renderer: [auto]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 150
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Test budget gates
         run: python ci/bench_summary_test.py
@@ -83,6 +66,13 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
+
+      - name: Set up the untouched caret implementation for the first binary
+        shell: pwsh
+        run: |
+          if ((git rev-parse "HEAD^") -ne "b9b4d705f70d580eaa7c1a5f8a5df6571f95cd8f") { throw "Unexpected reference trace" }
+          git checkout "HEAD^" -- apps/desktop/src/features/editor/EditorPane.tsx
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build the benchmark frontend
         shell: bash
         env:
@@ -131,35 +121,36 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- \
             python3 -B ci/bench_session_load.py target/release/tauminus-desktop bench-out
 
-      - name: Verify glyph capture in the release WebView2 executable
+      - name: Build the candidate with the same renderer, assets and Rust features
+        shell: pwsh
+        env:
+          VITE_TAUMINUS_BENCH: "1"
+          VITE_TAUMINUS_RENDERER: auto
+        run: |
+          $bins = New-Item -ItemType Directory trial-binaries
+          Copy-Item target/release/tauminus-desktop.exe "$bins/control.exe"
+          Copy-Item -Recurse apps/desktop/dist/assets "$bins/control-assets"
+          git checkout HEAD -- apps/desktop/src/features/editor/EditorPane.tsx
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location apps/desktop
+          pnpm exec vite build --sourcemap hidden
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          cargo clean --release -p tauminus-desktop
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked -p tauminus-desktop --features tauri/custom-protocol,bench-session-load,bench-terminal-trace,bench-editor-glyph
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/release/tauminus-desktop.exe "$bins/candidate.exe"
+          if ((Get-FileHash "$bins/control.exe").Hash -eq (Get-FileHash "$bins/candidate.exe").Hash) { throw "Candidate did not re-embed its assets" }
+
+      - name: Verify glyph capture in the candidate release executable
         run: ./ci/native_editor_preflight.ps1
 
-      - name: Run the benchmark (Windows)
-        if: runner.os == 'Windows'
+      - name: Compare complete native workloads in both orders
         shell: pwsh
-        run: |
-          $env:TAUMINUS_GLYPH_DIR = (New-Item -ItemType Directory -Force bench-out).FullName
-          pwsh ci/bench.ps1 target/release/tauminus-desktop.exe target/release bench-out
-          exit $LASTEXITCODE
-
-      - name: Pair actual glyph nodes with native frames
-        if: ${{ !cancelled() && steps.binaries.outcome == 'success' }}
-        run: |
-          python -B ci/native_editor_trace.py bench-out 100
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node apps/desktop/scripts/native-editor-sources.mjs bench-out apps/desktop/dist/assets
-
-      - name: Publish measured budgets
-        if: always()
-        shell: bash
-        run: |
-          if test -f bench-out/summary.md; then cat bench-out/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
-
-      - name: Check editor latency, diff and neighbouring terminal budgets
-        if: ${{ !cancelled() }}
         env:
           PYTHONUTF8: "1"
-        run: python ci/bench_editor.py bench-out
+        run: ./ci/native_editor_caret_pair.ps1
 
       - name: Check cold editor and language bundle costs
         if: ${{ !cancelled() }}
@@ -170,7 +161,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bench-${{ matrix.os }}-${{ matrix.renderer }}
+          name: native-editor-caret-windows-abba
           path: bench-out
           if-no-files-found: ignore
 
