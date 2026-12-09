@@ -9,6 +9,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeMessage};
 use tauri::{Builder, Manager, Runtime};
 
+// Counts terminal output packets sent to the webview. Sampling happens at existing calibration points.
+static SENDS: AtomicU64 = AtomicU64::new(0);
+static BYTES: AtomicU64 = AtomicU64::new(0);
+static FULL_SENDS: AtomicU64 = AtomicU64::new(0);
+static SMALL_SENDS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn sent(bytes: usize) {
+    SENDS.fetch_add(1, Ordering::Relaxed);
+    BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+    if bytes >= 64 * 1024 {
+        FULL_SENDS.fetch_add(1, Ordering::Relaxed);
+    } else if bytes < 1024 {
+        SMALL_SENDS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 struct Trace {
     channel: AtomicU64,
     quiet_session: AtomicU64,
@@ -117,6 +133,10 @@ pub(crate) fn calibrate<R: Runtime>(message: &InvokeMessage<R>) {
         ack_calls,
         ack_bytes,
         ?lane_bytes,
+        output_sends = SENDS.load(Ordering::Relaxed),
+        output_bytes = BYTES.load(Ordering::Relaxed),
+        full_sends = FULL_SENDS.load(Ordering::Relaxed),
+        small_sends = SMALL_SENDS.load(Ordering::Relaxed),
         "bench echo calibration"
     );
 }

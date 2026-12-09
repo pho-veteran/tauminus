@@ -701,6 +701,7 @@ async function measure(
   });
   await sleep(30_000);
   for (const round of [1, 2, 3]) {
+    const before = floods.map((pane) => pane.outputSeen);
     const marker = `round${round}`;
     results.push(
       // oxlint-disable-next-line no-await-in-loop -- rounds run one after the other
@@ -715,7 +716,8 @@ async function measure(
         120_000,
       ),
     );
-    note(quiet, `yes round ${round} done: ${JSON.stringify(results.at(-1))}`);
+    const parsedBytes = floods.map((pane, index) => pane.outputSeen - before[index]!);
+    note(quiet, `yes round ${round} done: ${JSON.stringify({ ...results.at(-1), parsedBytes })}`);
     // oxlint-disable-next-line no-await-in-loop -- the rest between rounds
     await sleep(30_000);
   }
