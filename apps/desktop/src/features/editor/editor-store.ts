@@ -340,6 +340,10 @@ export function overwriteReady(doc: EditorDoc): boolean {
   return doc.comparing !== true || sameVersion(doc.compared, doc.conflict);
 }
 
+function recordOpen(projectId: string, phase: string) {
+  if (projectId === "editor-benchmark") performance.mark("native224/open/" + phase);
+}
+
 export class EditorStore {
   readonly #load: () => Promise<Editor>;
   readonly #autoSave: () => boolean;
@@ -539,13 +543,21 @@ export class EditorStore {
     const current = () => this.#snapshot.docs.get(projectId)?.generation === generation;
     try {
       const [editor, file] = await Promise.all([
-        this.#editorChunk(),
-        files.read(projectId, path, scope),
+        this.#editorChunk().then((loaded) => {
+          recordOpen(projectId, "editorModuleReady");
+          return loaded;
+        }),
+        files.read(projectId, path, scope).then((received) => {
+          recordOpen(projectId, "bytesReady");
+          return received;
+        }),
       ]);
+      recordOpen(projectId, "fileAndModuleReady");
       if (!current()) return;
       let text: string;
       let body: Extract<DocBody, { kind: "text" }>;
       const language = languageOf(path);
+      recordOpen(projectId, "language/" + language.id);
       if (file.kind === "pdf") {
         this.#doc(projectId, { body: { kind: "pdf", bytes: file.bytes } }, generation);
         return;
@@ -597,7 +609,9 @@ export class EditorStore {
       } else {
         this.#baselines.set(projectId, baselineOf(file.entry, file.sha256));
         // The backend sends text as UTF-8 with LF endings, whatever the file's own.
+        recordOpen(projectId, "decodeStart");
         text = new TextDecoder().decode(file.bytes);
+        recordOpen(projectId, "decoded");
         const readOnly = modeReadOnly(file.entry.mode);
         body = {
           kind: "text",
@@ -609,6 +623,7 @@ export class EditorStore {
           mixed: file.mixedLineEndings,
         };
       }
+      recordOpen(projectId, "documentStart");
       const state = editor.createDocument({
         text,
         label: `Edit ${path}`,
@@ -621,9 +636,11 @@ export class EditorStore {
           else if (file.kind === "text") this.openSaveAs(projectId);
         },
       });
+      recordOpen(projectId, "documentCreated");
       this.#states.set(projectId, state);
       this.#saved.set(projectId, state.doc);
       this.#doc(projectId, { body }, generation);
+      recordOpen(projectId, "statePublished");
       if (language.id !== "plain") void this.#highlight(projectId, editor, language, generation);
     } catch (error) {
       if (current())
@@ -647,7 +664,9 @@ export class EditorStore {
   ): Promise<void> {
     const current = () => this.#snapshot.docs.get(projectId)?.generation === generation;
     try {
+      recordOpen(projectId, "grammarRequested");
       const effect = await editor.languageEffect(language.id);
+      recordOpen(projectId, "grammarReady");
       if (current()) this.#apply(projectId, effect);
     } catch {
       if (current())
@@ -701,6 +720,7 @@ export class EditorStore {
     };
     void editor.then((cm) => {
       if (detached || this.#states.get(projectId) !== state) return;
+      recordOpen(projectId, "mountStart");
       view = cm.mountView(parent, state, (shown, transactions) => {
         this.#states.set(projectId, shown.state);
         if (transactions.some((tr) => tr.docChanged)) {
@@ -710,6 +730,7 @@ export class EditorStore {
         if (transactions.some((tr) => tr.docChanged || tr.selection))
           caret(cm.caretOf(shown.state));
       });
+      recordOpen(projectId, "mounted");
       this.#views.set(projectId, view);
       caret(cm.caretOf(state));
       updatePreview();

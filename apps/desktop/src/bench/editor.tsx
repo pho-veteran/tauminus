@@ -280,8 +280,9 @@ export async function editorBenchmark(
     );
     const response = await files.read(project, path);
     const line = () => host.querySelector<HTMLElement>(".cm-content .cm-line");
-    async function openEditor(root: Root) {
+    async function openEditor(root: Root, profile = false) {
       let arrived = NaN;
+      let firstVisibleFrame = NaN;
       const store = new EditorStore();
       root.render(<EditorPane shell={shell} projectId={project} store={store} />);
       store.open({
@@ -300,18 +301,45 @@ export async function editorBenchmark(
           write: () => Promise.reject(new Error("Unexpected editor save")),
         },
       });
-      const shown = await painted(
-        () => line()?.textContent === "line 1" && !!line()?.getClientRects().length,
-      );
+      const shown = await painted(() => {
+        const visible = line()?.textContent === "line 1" && !!line()?.getClientRects().length;
+        if (profile && visible && !Number.isFinite(firstVisibleFrame))
+          firstVisibleFrame = performance.now();
+        return visible;
+      });
       const content = host.querySelector<HTMLElement>(".cm-content")!;
       const { EditorView } = await import("@codemirror/view");
       const view = EditorView.findFromDOM(content);
       if (!view || view.state.doc.lines !== 50_000)
         throw new Error("Incomplete benchmark document");
-      return { view, openMs: shown - arrived };
+      const prefix = "native224/open/";
+      const marks = profile
+        ? Object.fromEntries(
+            performance
+              .getEntriesByType("mark")
+              .filter(
+                (m) => m.name.startsWith(prefix) && m.startTime >= arrived && m.startTime <= shown,
+              )
+              .map((m) => [m.name.slice(prefix.length), m.startTime - arrived]),
+          )
+        : {};
+      const firstOpen = profile
+        ? {
+            path,
+            receivedBytes: response.kind === "text" ? response.bytes.length : null,
+            lines: view.state.doc.lines,
+            msFromBytes: {
+              ...marks,
+              firstVisibleFrame: firstVisibleFrame - arrived,
+              postFrameTask: shown - arrived,
+            },
+          }
+        : undefined;
+      return { view, openMs: shown - arrived, firstOpen };
     }
     const results: {
       openMs?: number;
+      firstOpen?: Awaited<ReturnType<typeof openEditor>>["firstOpen"];
       keys?: ReturnType<typeof summarize>;
       typing?: Awaited<ReturnType<typeof frameWindow>>;
       cat?: Awaited<ReturnType<typeof frameWindow>>;
@@ -322,8 +350,9 @@ export async function editorBenchmark(
     } = { errors: [] };
     const root = createRoot(host);
     try {
-      const { view, openMs } = await openEditor(root);
+      const { view, openMs, firstOpen } = await openEditor(root, true);
       results.openMs = openMs;
+      results.firstOpen = firstOpen;
       view.focus();
       const latencies: number[] = [];
       results.typing = await frameWindow(async () => {

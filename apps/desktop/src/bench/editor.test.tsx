@@ -281,6 +281,30 @@ async function runEditorCase(receive: boolean, diagnostic: "disabled" | "enabled
       },
       diagnostic !== "disabled",
     );
+    const first = result.firstOpen;
+    expect(first?.path).toBe("generated.txt");
+    expect(first?.lines).toBe(50_000);
+    expect(first?.receivedBytes).toBe(538_893);
+    if (!first) throw new Error("First open is missing");
+    const stages = first.msFromBytes as Record<string, number>;
+    expect(stages.postFrameTask).toBe(result.openMs);
+    expect(stages.grammarRequested).toBeUndefined();
+    for (const phase of [
+      "bytesReady",
+      "editorModuleReady",
+      "language/plain",
+      "decodeStart",
+      "decoded",
+      "documentStart",
+      "documentCreated",
+      "statePublished",
+      "mountStart",
+      "mounted",
+      "firstVisibleFrame",
+    ]) {
+      expect(stages[phase]).toBeGreaterThanOrEqual(0);
+      expect(stages[phase]).toBeLessThanOrEqual(first.msFromBytes.postFrameTask);
+    }
     expect(insertsAtFlood).toBe(100);
     expect(result.errors).toEqual(receive ? [] : ["Error: Terminal transfer interrupted"]);
     expect(result.keys?.n).toBe(100);

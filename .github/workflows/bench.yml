@@ -9,12 +9,12 @@
 # measures Tauminus idle. It runs by hand, or when the
 # benchmark itself changes: a run takes about half an hour per platform.
 
-name: Measure active neighbouring terminal redraws
+name: Profile the gated first editor open on WebKitGTK
 
 on:
   workflow_dispatch:
   push:
-    branches: ["verify/224-active-terminal"]
+    branches: ["verify/224-ubuntu-first-open"]
 
 permissions: {}
 
@@ -29,12 +29,8 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        os: [ubuntu-22.04]
         renderer: [auto]
-        # macOS uses WebGL by default; the DOM run shows what the VM's GPU costs.
-        include:
-          - os: macos-latest
-            renderer: dom
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     permissions:
@@ -122,6 +118,17 @@ jobs:
           PYTHONUTF8: "1"
         run: python ci/bench_editor.py bench-out
 
+      - name: Check the breakdown of the first gated file open
+        if: always()
+        run: python -B ci/native_editor_first_open.py bench-out
+
+      - name: Exercise the first-open timestamps in the editor browser test
+        if: ${{ !cancelled() }}
+        working-directory: apps/desktop
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm exec vitest run --project browser src/bench/editor.test.tsx -t 'retains the gated measurements'
+
       - name: Check cold editor and language bundle costs
         if: ${{ !cancelled() }}
         working-directory: apps/desktop
@@ -139,7 +146,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bench-${{ matrix.os }}-${{ matrix.renderer }}
+          name: native-editor-first-open-ubuntu
           path: bench-out
           if-no-files-found: ignore
 
