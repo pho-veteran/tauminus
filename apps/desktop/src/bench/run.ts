@@ -830,6 +830,7 @@ export async function finishBenchmark(
   }
   const report = {
     ...terminal,
+    benchmarkEntry: window.location.pathname,
     renderersAtEnd,
     editor,
     userAgent: navigator.userAgent,
