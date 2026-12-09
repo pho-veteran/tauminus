@@ -93,7 +93,7 @@ async fn releasing_the_writer_drains_accepted_jobs_and_closes_surviving_handles(
     let mut store = open(&dir).store;
     let writer = store.take_writer().unwrap();
     let (release, blocked) = std::sync::mpsc::channel();
-    let blocker = store.run(move |_| {
+    let running_job = store.run(move |_| {
         blocked.recv().unwrap();
         Ok(())
     });
@@ -111,7 +111,7 @@ async fn releasing_the_writer_drains_accepted_jobs_and_closes_surviving_handles(
     assert_eq!(open_err(&dir), StateError::InUse);
     release.send(()).unwrap();
     shutdown.join().unwrap();
-    blocker.await.unwrap();
+    running_job.await.unwrap();
     accepted.await.unwrap();
     assert_eq!(
         store.setting("pending".into()).await,
