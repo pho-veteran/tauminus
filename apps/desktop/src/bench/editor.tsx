@@ -13,7 +13,7 @@ import { FakeGitClient } from "@/ipc/fake-git.ts";
 import { FakeProjectFilesClient } from "@/ipc/fake-project-files.ts";
 import type { GitDiffHunkView } from "@/ipc/git.ts";
 
-import { FrameCounter, summarize } from "./stats.ts";
+import { FRAME_MS, FrameCounter, summarize } from "./stats.ts";
 
 const project = "editor-benchmark";
 const path = "generated.txt";
@@ -36,31 +36,45 @@ export async function painted(check: () => boolean, timeout = 15_000) {
   throw new Error("Timed out waiting for benchmark content to render");
 }
 
-export async function frameWindow(work: () => Promise<void>) {
+type RedrawTarget = Pick<TerminalController["terminal"], "refresh" | "onRender">;
+
+export async function frameWindow(work: () => Promise<void>, terminal?: RedrawTarget) {
+  await frame();
+  const start = performance.now();
   const counter = new FrameCounter();
-  const start = await frame();
   counter.tick(start);
   let pending = 0;
-  let finish: ((at: number) => void) | undefined;
-  const count = (now: number) => {
-    counter.tick(now);
-    if (finish) finish(now);
-    else pending = requestAnimationFrame(count);
-  };
-  pending = requestAnimationFrame(count);
-  try {
-    await work();
-    const finishedAt = performance.now();
-    let end = await new Promise<number>((resolve) => {
-      finish = resolve;
-    });
-    if (end < finishedAt) {
-      // One more refresh captures the final stall even if display timestamps stay behind.
-      end = await frame();
-      counter.tick(end);
+  let outstanding = false;
+  let lastRequestedSlot = -1;
+  const requestRow = (now: number) => {
+    const slot = Math.round((now - start) / FRAME_MS);
+    if (terminal && !outstanding && slot > lastRequestedSlot) {
+      lastRequestedSlot = slot;
+      outstanding = true;
+      terminal.refresh(0, 0);
     }
+  };
+  const rendered = terminal?.onRender(({ start: first, end: last }) => {
+    if (outstanding && first <= 0 && last >= 0) {
+      outstanding = false;
+      counter.tick(performance.now());
+    }
+  });
+  const count = () => {
+    const now = performance.now();
+    if (terminal) requestRow(now);
+    else counter.tick(now);
+    pending = requestAnimationFrame(count);
+  };
+  try {
+    // The renderer queues its next refresh before the probe requests another one.
+    requestRow(start);
+    pending = requestAnimationFrame(count);
+    await work();
+    const end = performance.now();
     counter.finish(end);
     return {
+      source: terminal ? "xterm" : "window",
       frames: counter.frames,
       durationMs: end - start,
       droppedShare: counter.droppedShare,
@@ -68,6 +82,7 @@ export async function frameWindow(work: () => Promise<void>) {
     };
   } finally {
     cancelAnimationFrame(pending);
+    rendered?.dispose();
   }
 }
 
@@ -330,16 +345,15 @@ export async function editorBenchmark(
           );
           latencies.push(end - start);
         }
-      });
+      }, neighbour.terminal);
       results.keys = summarize(latencies);
-      let renders = 0;
-      const listener = neighbour.terminal.onRender(() => {
-        renders++;
+      let parsed = false;
+      const listener = neighbour.terminal.onWriteParsed(() => {
+        parsed = true;
       });
       try {
-        const cat = await frameWindow(flood);
-        if (!renders)
-          throw new Error("The 100 MiB transfer never rendered in the neighbouring pane");
+        const cat = await frameWindow(flood, neighbour.terminal);
+        if (!parsed) throw new Error("The 100 MiB transfer never reached the neighbouring pane");
         results.cat = cat;
       } finally {
         listener.dispose();
@@ -365,7 +379,10 @@ export async function editorBenchmark(
       try {
         const { view } = await openEditor(diagnosticRoot);
         view.focus();
-        results.frameControl = await frameControl(host, view, line);
+        // Keep frames running between inputs, as they do during the gated typing workload.
+        await frameWindow(async () => {
+          results.frameControl = await frameControl(host, view, line);
+        }, neighbour.terminal);
       } catch (error) {
         results.frameControl = { error: String(error).slice(0, 160) };
       } finally {
