@@ -373,7 +373,11 @@ mod windows {
     fn a_full_windows_input_pipe_never_delivers_a_busy_interrupt_after_drain() {
         let mut pipe = filedescriptor::Pipe::new().unwrap();
         portable_pty::win::conpty::set_pipe_nowait(&pipe.write).unwrap();
-        let readiness = PtyReadiness { immediate: true };
+        let readiness = PtyReadiness {
+            immediate: true,
+            #[cfg(feature = "bench-terminal-trace")]
+            bench_echo: Default::default(),
+        };
         let (admitted, outcome) = InputDelivery::for_test(false, || true);
         write_input(&mut pipe.write, b"a", Some(&admitted), &readiness).unwrap();
         assert_eq!(outcome.recv_timeout(TIMEOUT).unwrap(), TestOutcome::Sent);
