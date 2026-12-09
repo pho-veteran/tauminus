@@ -1,177 +1,78 @@
 # SPDX-FileCopyrightText: 2026 Tauminus contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-
-# The v0.1 performance criteria on all three webviews: WebKitGTK on Linux,
-# WKWebView on macOS, WebView2 on Windows. A benchmark build of the app runs
-# its own workload (apps/desktop/src/bench/run.ts) while ci/bench.sh or
-# ci/bench.ps1 samples memory; the job summary has the results, which go
-# into docs/benchmarks.md by hand. On Linux and macOS, ci/idle.sh also
-# measures Tauminus idle. It runs by hand, or when the
-# benchmark itself changes: a run takes about half an hour per platform.
-
-name: Bench
-
+name: Native focused cursor comparison
 on:
-  workflow_dispatch:
-  # An opt-in bench branch also runs on a fork before the workflow is indexed for dispatch.
   push:
-    branches: ["bench/**"]
-  # Also when the benchmark itself changes, so a change to it is seen to run.
-  pull_request:
-    paths:
-      - .github/workflows/bench.yml
-      - ci/bench*
-      - ci/idle.sh
-      - apps/desktop/src/bench/**
-      - apps/desktop/src-tauri/src/agents.rs
-      - apps/desktop/src-tauri/src/agents/session_load.rs
-      - crates/tauminus-pty/src/**
-      - crates/tauminus-app/src/agents.rs
-      - crates/tauminus-app/src/session.rs
-      - crates/tauminus-app/src/host_links.rs
-      - crates/tauminus-agents/src/journal.rs
-      - apps/desktop/src/features/editor/**
-      - apps/desktop/src/features/inspector/*iff*
-      - xtask/src/flood.rs
-
-permissions: {}
-
-concurrency:
-  group: bench-${{ github.ref }}
-  cancel-in-progress: true
-
+    branches: ["bench/223-focused-native-cursor"]
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
-  bench:
-    name: Bench (${{ matrix.os }}, ${{ matrix.renderer }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
-        renderer: [auto]
-        # macOS uses WebGL by default; the DOM run shows what the VM's GPU costs.
-        include:
-          - os: macos-latest
-            renderer: dom
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    permissions:
-      contents: read
+  profile:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 115
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-
-      - name: Test budget gates
-        run: python ci/bench_summary_test.py
-      - name: Test process selection in the RSS sampler
-        if: runner.os == 'Linux'
-        run: bash ci/bench_sampler_test.sh
-
-      - name: Install Linux system libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libudev-dev \
-            libayatana-appindicator3-dev librsvg2-dev xvfb xdotool dbus openssh-server
-          sudo install -d -m 0755 /run/sshd
-
-      # rustup reads rust-toolchain.toml and installs the pinned compiler.
-      - name: Install Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-
-      # No caches: a benchmark should not depend on what an earlier run left.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          fetch-depth: 2
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
           package-manager-cache: false
-
-      - name: Build the benchmark frontend
-        shell: bash
+      - name: Build the stock benchmark release with equal cursor instrumentation
         env:
           VITE_TAUMINUS_BENCH: "1"
-          VITE_TAUMINUS_RENDERER: ${{ matrix.renderer }}
-        run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm exec vite build
-
-      - name: Test the editor budget boundaries
-        run: python -B -m unittest discover -s ci -p bench_editor_test.py
-
-      # The default shell: on Windows that is pwsh, whose Strawberry Perl
-      # has the modules OpenSSL's Configure needs when SQLCipher's OpenSSL
-      # builds from source; Git Bash's perl lacks them. `&&`: pwsh checks only
-      # the last command's exit code.
-      - name: Build the benchmark binaries
-        id: binaries
-        run: >-
+          VITE_TAUMINUS_RENDERER: auto
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libudev-dev libayatana-appindicator3-dev librsvg2-dev xvfb xdotool dbus openssh-server
+          sudo install -d -m 0755 /run/sshd
+          test "$(git rev-parse HEAD^)" = 4ff7f6e7f8ae1be987579596f940d7635d1d34b8
+          printf '%s\n' .github/workflows/bench.yml apps/desktop/src-tauri/src/agents/session_cursor_223.js apps/desktop/src-tauri/src/agents/session_load.rs | diff - <(git diff --name-only HEAD^ HEAD)
+          test "$(sha256sum ci/bench_session_load.py | cut -d' ' -f1)" = d9f8cec8d578e0da0a031e6bc35c28a58d16a12908db1b6714f19b3f1c99239c
+          pnpm install --frozen-lockfile
+          pnpm --filter @tauminus/desktop exec vite build
           cargo build --release --locked -p tauminus-desktop --features tauri/custom-protocol,bench-session-load,bench-terminal-trace
-          && cargo build --release --locked -p xtask
-
-      # A desktop session has a D-Bus session bus; without one, WebKitGTK
-      # waits out a 25 s D-Bus timeout before the first page loads.
-      - name: Run the benchmark (Linux)
-        if: runner.os == 'Linux'
+      - name: Compare both visible cursor schedules in both orders
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: |
-          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c '
-            bash ci/bench.sh target/release/tauminus-desktop target/release bench-out &&
-            bash ci/idle.sh tauminus Tauminus bench-out target/release/tauminus-desktop'
-
-      - name: Run the benchmark (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          bash ci/bench.sh target/release/tauminus-desktop target/release bench-out
-          bash ci/idle.sh tauminus Tauminus bench-out target/release/tauminus-desktop
-
-      - name: Measure 64 streams and 500 detached agents (Linux)
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.binaries.outcome == 'success' }}
-        env:
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: |
-          python3 -B ci/bench_session_load_test.py
-          cargo test --release --locked -p tauminus-pty default_pty_pipeline_bound_is_832_kib_per_stream
-          cargo test --release --locked -p tauminus-agents --test memory -- --nocapture
-          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- \
-            python3 -B ci/bench_session_load.py target/release/tauminus-desktop bench-out
-
-      - name: Run the benchmark (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          pwsh ci/bench.ps1 target/release/tauminus-desktop.exe target/release bench-out
-          exit $LASTEXITCODE
-
-      - name: Publish measured budgets
-        if: always()
-        shell: bash
-        run: |
-          if test -f bench-out/summary.md; then cat bench-out/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
-
-      - name: Check editor latency, diff and neighbouring terminal budgets
-        if: ${{ !cancelled() }}
-        env:
-          PYTHONUTF8: "1"
-        run: python ci/bench_editor.py bench-out
-
-      - name: Check cold editor and language bundle costs
-        if: ${{ !cancelled() }}
-        working-directory: apps/desktop
-        run: pnpm exec vitest run --project build src/features/editor/bundle.test.ts
-
-      - name: Keep the results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bench-${{ matrix.os }}-${{ matrix.renderer }}
-          path: bench-out
-          if-no-files-found: ignore
-
-      - name: Print the raw results
-        if: always()
-        shell: bash
-        run: |
-          for file in bench-out/report.json bench-out/summary.json bench-out/idle-*.json bench-out/display-power.txt; do
-            [ -f "$file" ] && { echo "== $file"; cat "$file"; echo; }
+          mkdir -p bench-out
+          git rev-parse HEAD HEAD^ > bench-out/revisions.txt
+          uname -a > bench-out/runner.txt
+          lscpu >> bench-out/runner.txt
+          pkg-config --modversion webkit2gtk-4.1 >> bench-out/runner.txt
+          sha256sum target/release/tauminus-desktop ci/bench_session_load.py > bench-out/sha256.txt
+          for trial in 01-control 02-timer 03-timer 04-control; do
+            mkdir -p "bench-out/$trial"
+            test ! -e /tmp/tauminus223-cursor-check.json
+            export SESSION_CURSOR_223="${trial#*-}"
+            ps -eo comm,stat,time > "bench-out/$trial/initial-processes.txt"
+            xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- python3 -B ci/bench_session_load.py target/release/tauminus-desktop "bench-out/$trial" > "bench-out/$trial/console.log" || echo $? > "bench-out/$trial/exit-code"
+            ps -eo comm,stat,time > "bench-out/$trial/final-processes.txt"
+            if [ -f /tmp/tauminus223-cursor-check.json ]; then mv /tmp/tauminus223-cursor-check.json "bench-out/$trial/cursor.json"; fi
           done
-          true
+          python3 - <<'PY'
+          import json,pathlib
+          dirs=sorted(pathlib.Path('bench-out').glob('0*'))
+          frames=None
+          for d in dirs:
+              report=json.loads((d/'session-load.json').read_text())
+              proof=json.loads((d/'cursor.json').read_text())
+              assert all(" now passes. Remove its #223 exemption." in s for s in report['failed']), report
+              assert tuple(report[k] for k in ('attached','detached','hosts','journal_readers'))==(64,500,20,20)
+              assert len(report['status_ms'])==40 and report['status_p95_ms']==sorted(report['status_ms'])[37]
+              assert report['idle_seconds']>=60 and proof['elapsed']>=60000
+              assert proof['anchor']['focus'] and proof['anchor']['cells']==1 and proof['anchor']['rows']==564 and proof['anchor']['width']>0 and len(proof['colors'])==2
+              if frames is None: frames=(proof['anchor'],proof['colors'])
+              assert (proof['anchor'],proof['colors'])==frames
+              assert proof['toggle']>=118 if d.name.endswith('timer') else proof['toggle']==0
+              print(d.name,report['backend_idle_peak_rss_kib'],report['idle_cpu_pct'],report['status_p95_ms'],proof['toggle'])
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: focused-native-cursor
+          path: bench-out/

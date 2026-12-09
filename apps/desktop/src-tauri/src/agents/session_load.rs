@@ -435,7 +435,21 @@ async fn run(app: &AppHandle, view: &Webview, dir: &Path) -> Result<Value> {
     );
     sleep(Duration::from_secs(3)).await;
     let quiet = original()?;
+    let compare_cursor = std::env::var("SESSION_CURSOR_223").ok();
+    if let Some(mode) = &compare_cursor {
+        view.eval(format!("window.__benchTimerCursor = {}", mode == "timer"))?;
+        view.eval(include_str!("session_cursor_223.js"))?;
+        let ok = until(view, "window.__sessionBlinkProof?.error || window.__sessionBlinkProof?.start || false", Duration::from_secs(10)).await?;
+        ensure!(ok.is_object(), "cursor start check: {ok}");
+        std::fs::write(dir.join("cursor-start.json"), ok.to_string())?;
+    }
     idle_window(dir, "idle").await?;
+    if compare_cursor.is_some() {
+        view.eval("window.__sessionBlinkEnd()")?;
+        let ok = until(view, "window.__sessionBlinkProof?.error || window.__sessionBlinkProof?.end || false", Duration::from_secs(10)).await?;
+        ensure!(ok.is_object(), "cursor end check: {ok}");
+        std::fs::write("/tmp/tauminus223-cursor-check.json", ok.to_string())?;
+    }
     ensure!(
         original()? == quiet,
         "terminal output during the idle CPU sample"
