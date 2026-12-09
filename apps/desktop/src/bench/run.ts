@@ -341,6 +341,7 @@ export async function scenario(
       endedAt,
       p99Probe,
       lastProbe,
+      slowest: probes.toSorted((a, b) => b.latencyMs - a.latencyMs).slice(0, 5),
     };
     note(quiet, `${name} timing: ${JSON.stringify(timing)}`);
   }
@@ -620,6 +621,7 @@ async function measure(
   }
 
   const results: ScenarioResult[] = [];
+  const renderersAtStart = panes.map((pane) => pane.rendererKind);
   // The display's own pace with nothing to parse: the baseline the other
   // scenarios' frame counts are read against. A virtual display may not
   // keep 60 Hz even idle.
@@ -718,11 +720,12 @@ async function measure(
     await sleep(30_000);
   }
 
-  await finishBenchmark(shell, quiet, floods[0]!, {
+  await finishBenchmark(shell, panes, {
     firstOutputAt,
     idleUntil,
     textSeconds: textSeconds ? Number(textSeconds) : null,
     reducedMotionRequested,
+    renderersAtStart,
     scenarios: results,
   });
 }
@@ -730,16 +733,19 @@ async function measure(
 /** Publish the completed terminal scenarios even when the editor workload fails. */
 export async function finishBenchmark(
   shell: Workbench,
-  quiet: TerminalController,
-  neighbour: TerminalController,
+  panes: readonly TerminalController[],
   terminal: {
     firstOutputAt: number;
     idleUntil: number;
     textSeconds: number | null;
     reducedMotionRequested: boolean;
+    renderersAtStart: readonly TerminalController["rendererKind"][];
     scenarios: ScenarioResult[];
   },
 ) {
+  const quiet = panes.at(-1)!;
+  const neighbour = panes[0]!;
+  const renderersAtEnd = panes.map((pane) => pane.rendererKind);
   let editor;
   try {
     const { editorBenchmark } = await import("./editor.tsx");
@@ -755,6 +761,7 @@ export async function finishBenchmark(
   }
   const report = {
     ...terminal,
+    renderersAtEnd,
     editor,
     userAgent: navigator.userAgent,
     grid: { cols: quiet.terminal.cols, rows: quiet.terminal.rows },

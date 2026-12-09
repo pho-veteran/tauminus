@@ -12,7 +12,9 @@ trap '[[ "$work" == "$base"/bench-sampler.* ]] && rm -rf -- "$work"' EXIT
 
 # The harness owns app_pid. Fixture PIDs are offsets from that real child.
 fixture_app() { exec /bin/sleep 30; }
-uname() { echo uname >> "$calls"; echo "$platform"; }
+uname() {
+  if [[ "${1:-}" == -m ]]; then echo arm64; else echo uname >> "$calls"; echo "$platform"; fi
+}
 pgrep() {
   local second=0 node
   if [[ -f "$calls.second" ]]; then second=1; fi
@@ -60,12 +62,17 @@ python3() {
 # Never touch desktop settings, windows or screenshots in the fixture.
 defaults() { :; }
 system_profiler() { :; }
+xcrun() {
+  [[ "$1" == swift && "$2" == */bench_display.swift ]] || return 1
+  echo display-link >> "$calls"
+  echo 'native display sample'
+}
 pmset() { :; }
 osascript() { :; }
 xdotool() { :; }
 screencapture() { :; }
 import() { :; }
-export -f fixture_app uname pgrep ps sleep python3 defaults system_profiler pmset osascript xdotool screencapture import
+export -f fixture_app uname pgrep ps sleep python3 defaults system_profiler xcrun pmset osascript xdotool screencapture import
 export platform calls
 
 # Record both paths before making assertions so a regression in one still exercises the other.
@@ -80,10 +87,13 @@ done
 for platform in Darwin Linux; do
   calls="$work/$platform.calls"
   if [[ "$platform" == Darwin ]]; then
+    [[ "$(grep -cx display-link "$calls")" == 1 ]]
+    grep -qx 'native display sample' "$work/Darwin/display-power.txt"
     totals=(211 212)
     queries=(xpc xpc)
     reads=(0 5 6 0 5 7)
   else
+    [[ "$(grep -cx display-link "$calls")" == 0 ]]
     totals=(205 206)
     queries=('tree 0' 'tree 1' 'tree 3' 'tree 2' 'tree 0' 'tree 1' 'tree 4' 'tree 2')
     reads=(0 3 2 0 4 2)
