@@ -1633,6 +1633,28 @@ pub fn run() -> anyhow::Result<()> {
             }
         });
     let context = tauri::generate_context!();
+    #[cfg(feature = "bench-terminal-trace")]
+    let context = {
+        let mut context = context;
+        if std::env::var_os("TAUMINUS_BENCH_OUT").is_some()
+            && let Ok(role) = std::env::var("TAUMINUS_BENCH_ECHO_PAINT")
+        {
+            let document = match role.as_str() {
+                "control" => "control.html",
+                "candidate" => "candidate.html",
+                _ => anyhow::bail!("Unknown terminal benchmark entry"),
+            };
+            let window = context
+                .config_mut()
+                .app
+                .windows
+                .iter_mut()
+                .find(|window| window.label == "main")
+                .ok_or_else(|| anyhow::anyhow!("Missing main benchmark window"))?;
+            window.url = tauri::WebviewUrl::App(document.into());
+        }
+        context
+    };
     #[cfg(feature = "bench-mixed-profile")]
     let context = {
         let mut context = context;
