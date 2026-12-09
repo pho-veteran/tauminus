@@ -341,6 +341,7 @@ export async function scenario(
       endedAt,
       p99Probe,
       lastProbe,
+      slowest: probes.toSorted((a, b) => b.latencyMs - a.latencyMs).slice(0, 5),
     };
     note(quiet, `${name} timing: ${JSON.stringify(timing)}`);
   }
