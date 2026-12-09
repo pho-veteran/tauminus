@@ -13,7 +13,7 @@ import { FakeGitClient } from "@/ipc/fake-git.ts";
 import { FakeProjectFilesClient } from "@/ipc/fake-project-files.ts";
 import type { GitDiffHunkView } from "@/ipc/git.ts";
 
-import { FRAME_MS, FrameCounter, summarize } from "./stats.ts";
+import { FrameCounter, summarize } from "./stats.ts";
 
 const project = "editor-benchmark";
 const path = "generated.txt";
@@ -45,11 +45,8 @@ export async function frameWindow(work: () => Promise<void>, terminal?: RedrawTa
   counter.tick(start);
   let pending = 0;
   let outstanding = false;
-  let lastRequestedSlot = -1;
-  const requestRow = (now: number) => {
-    const slot = Math.round((now - start) / FRAME_MS);
-    if (terminal && !outstanding && slot > lastRequestedSlot) {
-      lastRequestedSlot = slot;
+  const requestRow = () => {
+    if (terminal && !outstanding) {
       outstanding = true;
       terminal.refresh(0, 0);
     }
@@ -61,14 +58,13 @@ export async function frameWindow(work: () => Promise<void>, terminal?: RedrawTa
     }
   });
   const count = () => {
-    const now = performance.now();
-    if (terminal) requestRow(now);
-    else counter.tick(now);
+    if (terminal) requestRow();
+    else counter.tick(performance.now());
     pending = requestAnimationFrame(count);
   };
   try {
     // The renderer queues its next refresh before the probe requests another one.
-    requestRow(start);
+    requestRow();
     pending = requestAnimationFrame(count);
     await work();
     const end = performance.now();

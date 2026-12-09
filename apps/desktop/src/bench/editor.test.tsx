@@ -35,29 +35,31 @@ async function simulateFrames(
   deliver: (frameAt: (display: number, wall?: number) => void) => void,
   end: number,
   start = 0,
+  terminal?: Terminal,
 ) {
   let clock = start;
-  let next: FrameRequestCallback | undefined;
+  const pending = new Map<number, FrameRequestCallback>();
+  let next = 0;
   const timer = vi.spyOn(performance, "now").mockImplementation(() => clock);
   const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-    next = callback;
-    return 1;
+    pending.set(++next, callback);
+    return next;
   });
-  const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {
-    next = undefined;
+  const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+    pending.delete(id);
   });
   const frameAt = (display: number, wall = display) => {
     clock = wall;
-    const callback = next;
-    next = undefined;
-    callback?.(display);
+    const callbacks = [...pending.values()];
+    pending.clear();
+    for (const callback of callbacks) callback(display);
   };
   try {
     let finish!: () => void;
     const work = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    const result = frameWindow(() => work);
+    const result = frameWindow(() => work, terminal);
     frameAt(0, start);
     await Promise.resolve();
     deliver(frameAt);
@@ -150,6 +152,37 @@ test("counts the unrendered end of a stalled workload even with queued display t
   expect(measured.droppedShare).toBeGreaterThan(0.05);
 });
 
+test("a healthy 64 Hz terminal meets the 60 Hz budget without artificial skipped refreshes", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const terminal = new Terminal({ cols: 32, rows: 12 });
+  terminal.open(host);
+  try {
+    await new Promise<void>((resolve) => {
+      const ready = terminal.onRender(() => {
+        ready.dispose();
+        resolve();
+      });
+      terminal.refresh(0, 0);
+    });
+    const measured = await simulateFrames(
+      (frameAt) => {
+        for (let i = 1; i <= 640; i++) frameAt((i * 1000) / 64);
+      },
+      10_000,
+      0,
+      terminal,
+    );
+    expect(measured.source).toBe("xterm");
+    expect((1000 * measured.frames) / measured.durationMs).toBeGreaterThanOrEqual(57);
+    expect(measured.droppedShare).toBeLessThanOrEqual(0.05);
+    expect(measured.emptyRefreshSlots / 600).toBeLessThanOrEqual(0.05);
+  } finally {
+    terminal.dispose();
+    host.remove();
+  }
+});
+
 test("a stalled terminal fails the frame budget while the webview still receives frames", async () => {
   const host = document.createElement("div");
   document.body.append(host);
@@ -202,8 +235,9 @@ async function runEditorCase(receive: boolean, diagnostic: "disabled" | "enabled
   let insertsAtFlood = 0;
   const redraws = vi.spyOn(terminal, "refresh");
   const pacedRedraws = { keys: false, span: false };
-  const setTimer = window.setTimeout.bind(window);
-  const timer = vi.spyOn(window, "setTimeout").mockImplementation((handler, ms, ...args) => {
+  const timers: Window = window;
+  const setTimer = timers.setTimeout.bind(timers);
+  const timer = vi.spyOn(timers, "setTimeout").mockImplementation((handler, ms, ...args) => {
     if (
       diagnostic !== "enabled" ||
       inserts < 101 ||
@@ -259,7 +293,7 @@ async function runEditorCase(receive: boolean, diagnostic: "disabled" | "enabled
     expect((result.cat?.frames ?? 0) > 0).toBe(receive);
     expect(result.typing?.frames).toBeGreaterThan(0);
     expect(result.typing?.source).toBe("xterm");
-    if (receive) expect(result.cat?.source).toBe("xterm");
+    expect(result.cat?.source).toBe(receive ? "xterm" : undefined);
     return { result, inserts, pacedRedraws };
   } finally {
     timer.mockRestore();
