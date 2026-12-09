@@ -55,6 +55,15 @@ import { editorTheme, highlightStyle } from "./theme.ts";
 
 /** Holds a document's language, which arrives after the document opens. */
 const language = new Compartment();
+
+const selectionLayers = new Compartment();
+const overlays = drawSelection();
+const selectLayers = EditorState.transactionExtender.of((tr) => {
+  const selection = tr.newSelection;
+  const show = selection.ranges.length > 1 || !selection.main.empty;
+  if (show === (selectionLayers.get(tr.startState) === overlays)) return null;
+  return { effects: selectionLayers.reconfigure(show ? overlays : []) };
+});
 const wrapping = new Compartment();
 
 export function wrapEffect(on: boolean): StateEffect<unknown> {
@@ -148,7 +157,8 @@ export function createDocument(setup: DocumentSetup): EditorState {
       foldGutter(),
       highlightSpecialChars(),
       history(),
-      drawSelection(),
+      selectionLayers.of([]),
+      selectLayers,
       dropCursor(),
       EditorState.allowMultipleSelections.of(true),
       indentOnInput(),

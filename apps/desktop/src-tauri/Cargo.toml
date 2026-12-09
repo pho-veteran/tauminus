@@ -21,6 +21,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 bench-session-load = []
 # Correlates the quiet local PTY with raw Tauri dispatches in the terminal benchmark.
 bench-terminal-trace = []
+bench-editor-glyph = ["dep:webview2-com", "dep:windows-core"]
 
 [build-dependencies]
 # Pin the native helper resource. RustCrypto's SHA-256 is already locked for
@@ -89,6 +90,9 @@ tracing-subscriber.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# The isolated bench calls the WebView2 bindings already loaded by Wry.
+webview2-com = { version = "=0.39.1", optional = true }
+windows-core = { version = "=0.62.2", optional = true }
 # Already locked through the native adapters. GetProcessTimes binds a
 # credential-free emulator selection to the owner process's creation time.
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Threading"] }

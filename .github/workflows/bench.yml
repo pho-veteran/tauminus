@@ -9,13 +9,13 @@
 # measures Tauminus idle. It runs by hand, or when the
 # benchmark itself changes: a run takes about half an hour per platform.
 
-name: Measure active neighbouring terminal redraws
+name: Compare native and overlay primary cursors in WebView2
 
 on:
   workflow_dispatch:
+  # An opt-in bench branch also runs on a fork before the workflow is indexed for dispatch.
   push:
-    branches: ["verify/224-active-terminal"]
-
+    branches: ["verify/224-native-primary-caret"]
 permissions: {}
 
 concurrency:
@@ -27,22 +27,18 @@ jobs:
     name: Bench (${{ matrix.os }}, ${{ matrix.renderer }})
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        os: [windows-latest]
         renderer: [auto]
-        # macOS uses WebGL by default; the DOM run shows what the VM's GPU costs.
-        include:
-          - os: macos-latest
-            renderer: dom
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 150
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Test budget gates
         run: python ci/bench_summary_test.py
@@ -70,13 +66,20 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
+
+      - name: Build the stock CodeMirror cursor for the first binary
+        shell: pwsh
+        run: |
+          if ((git rev-parse "HEAD^") -ne "f81d508f0b2202bf187f924fa0776e917021c414") { throw "Unexpected comparison base" }
+          git checkout "HEAD^" -- apps/desktop/src/features/editor/codemirror.ts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build the benchmark frontend
         shell: bash
         env:
           VITE_TAUMINUS_BENCH: "1"
           VITE_TAUMINUS_BENCH_EDITOR_FRAMES: "1"
           VITE_TAUMINUS_RENDERER: ${{ matrix.renderer }}
-        run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm exec vite build
+        run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm exec vite build --sourcemap hidden
 
       - name: Test the editor budget boundaries
         run: python -B -m unittest discover -s ci -p bench_editor_test.py
@@ -88,7 +91,7 @@ jobs:
       - name: Build the benchmark binaries
         id: binaries
         run: >-
-          cargo build --release --locked -p tauminus-desktop --features tauri/custom-protocol,bench-session-load,bench-terminal-trace
+          cargo build --release --locked -p tauminus-desktop --features tauri/custom-protocol,bench-session-load,bench-terminal-trace,bench-editor-glyph
           && cargo build --release --locked -p xtask
 
       # A desktop session has a D-Bus session bus; without one, WebKitGTK
@@ -97,49 +100,70 @@ jobs:
         if: runner.os == 'Linux'
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash ci/bench.sh target/release/tauminus-desktop target/release bench-out
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c '
+            bash ci/bench.sh target/release/tauminus-desktop target/release bench-out &&
+            bash ci/idle.sh tauminus Tauminus bench-out target/release/tauminus-desktop'
 
       - name: Run the benchmark (macOS)
         if: runner.os == 'macOS'
-        run: bash ci/bench.sh target/release/tauminus-desktop target/release bench-out
+        run: |
+          bash ci/bench.sh target/release/tauminus-desktop target/release bench-out
+          bash ci/idle.sh tauminus Tauminus bench-out target/release/tauminus-desktop
 
-      - name: Run the benchmark (Windows)
-        if: runner.os == 'Windows'
+      - name: Measure 64 streams and 500 detached agents (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.binaries.outcome == 'success' }}
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          python3 -B ci/bench_session_load_test.py
+          cargo test --release --locked -p tauminus-pty default_pty_pipeline_bound_is_832_kib_per_stream
+          cargo test --release --locked -p tauminus-agents --test memory -- --nocapture
+          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- \
+            python3 -B ci/bench_session_load.py target/release/tauminus-desktop bench-out
+
+      - name: Build the candidate with the same renderer, assets and Rust features
         shell: pwsh
+        env:
+          VITE_TAUMINUS_BENCH: "1"
+          VITE_TAUMINUS_BENCH_EDITOR_FRAMES: "1"
+          VITE_TAUMINUS_RENDERER: auto
         run: |
-          pwsh ci/bench.ps1 target/release/tauminus-desktop.exe target/release bench-out
-          exit $LASTEXITCODE
+          $bins = New-Item -ItemType Directory trial-binaries
+          Copy-Item target/release/tauminus-desktop.exe "$bins/control.exe"
+          Copy-Item -Recurse apps/desktop/dist/assets "$bins/control-assets"
+          git checkout HEAD -- apps/desktop/src/features/editor/codemirror.ts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location apps/desktop
+          pnpm exec vite build --sourcemap hidden
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          cargo clean --release -p tauminus-desktop
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked -p tauminus-desktop --features tauri/custom-protocol,bench-session-load,bench-terminal-trace,bench-editor-glyph
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/release/tauminus-desktop.exe "$bins/candidate.exe"
+          if ((Get-FileHash "$bins/control.exe").Hash -eq (Get-FileHash "$bins/candidate.exe").Hash) { throw "Candidate did not re-embed its assets" }
 
-      - name: Publish measured budgets
-        if: always()
-        shell: bash
-        run: |
-          if test -f bench-out/summary.md; then cat bench-out/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Verify glyph capture in the candidate release executable
+        run: ./ci/native_editor_preflight.ps1
 
-      - name: Check editor latency, diff and neighbouring terminal budgets
-        if: ${{ !cancelled() }}
+      - name: Compare complete native workloads in both orders
+        shell: pwsh
         env:
           PYTHONUTF8: "1"
-        run: python ci/bench_editor.py bench-out
+        run: ./ci/native_editor_caret_pair.ps1
 
       - name: Check cold editor and language bundle costs
         if: ${{ !cancelled() }}
         working-directory: apps/desktop
         run: pnpm exec vitest run --project build src/features/editor/bundle.test.ts
 
-      - name: Record tested revision and runner
-        if: always()
-        shell: bash
-        run: |
-          mkdir -p bench-out
-          git rev-parse HEAD > bench-out/source-revision.txt
-          printf '%s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH" > bench-out/runner.txt
-
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bench-${{ matrix.os }}-${{ matrix.renderer }}
+          name: native-editor-primary-caret-windows-abba
           path: bench-out
           if-no-files-found: ignore
 

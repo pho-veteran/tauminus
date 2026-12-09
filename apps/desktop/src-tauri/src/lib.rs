@@ -7,6 +7,8 @@
 mod agents;
 #[cfg(feature = "bench-terminal-trace")]
 mod bench_echo;
+#[cfg(all(windows, feature = "bench-editor-glyph"))]
+mod bench_glyph;
 mod clipboard;
 mod cloud;
 mod commands;
@@ -1538,6 +1540,12 @@ pub fn run() -> anyhow::Result<()> {
     init_logging();
 
     let app = tauri::Builder::default();
+    #[cfg(all(windows, feature = "bench-editor-glyph"))]
+    let app = if std::env::var_os("TAUMINUS_GLYPH_PROBE").is_some() {
+        app.append_invoke_initialization_script(";window.native224Probe=true;")
+    } else {
+        app
+    };
     #[cfg(feature = "bench-terminal-trace")]
     let app = bench_echo::configure(app);
     #[cfg(all(target_os = "linux", feature = "bench-session-load"))]
@@ -1576,6 +1584,10 @@ pub fn run() -> anyhow::Result<()> {
                         .map_err(|e| e.to_string())
                 }));
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(all(windows, feature = "bench-editor-glyph"))]
+                if let Some(dir) = std::env::var_os("TAUMINUS_GLYPH_DIR") {
+                    bench_glyph::install(window.clone(), dir.into());
+                }
                 let focused = window.is_focused().unwrap_or(true);
                 app.state::<notices::Notices>().set_focused(focused);
                 app.state::<notices::agents::AgentNotices>().focus(focused);
