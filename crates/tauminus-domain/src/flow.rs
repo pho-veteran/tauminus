@@ -122,10 +122,7 @@ mod tests {
         assert!(Watermarks::new(100, 0).is_none());
     }
 
-    /// The terminal view acknowledges in 64 KiB batches
-    /// (`ACK_THRESHOLD_BYTES` in apps/desktop/src/features/terminal/ack-batcher.ts)
-    /// and checks that number against 96 KiB. Changing `low` here means
-    /// changing it there.
+    /// The view checks that its acknowledgement threshold stays below this low watermark.
     #[test]
     fn default_watermarks_match_the_view_contract() {
         let w = Watermarks::default();

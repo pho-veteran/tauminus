@@ -39,11 +39,8 @@ export class AckBatcher {
   }
 }
 
-/**
- * 64 KiB: equal to one full output batch, so a flood costs one ack per batch,
- * and below the 96 KiB low watermark as the invariant requires.
- */
-export const ACK_THRESHOLD_BYTES = 64 * 1024;
-
 /** The backend's low watermark; kept in sync with `Watermarks::default()`. */
 export const BACKEND_LOW_WATERMARK_BYTES = 96 * 1024;
+
+/** Batch more parsed output into each IPC call while staying below the resume watermark. */
+export const ACK_THRESHOLD_BYTES = BACKEND_LOW_WATERMARK_BYTES - 1024;

@@ -39,6 +39,25 @@ describe("AckBatcher", () => {
     expect(() => new AckBatcher(threshold)).toThrow(RangeError);
   });
 
+  it("drains a paused output stream with fewer acknowledgements than native batches", () => {
+    const KiB = 1024;
+    const acks = new AckBatcher(ACK_THRESHOLD_BYTES);
+    const batch = 64 * KiB;
+    const sent = 5 * batch;
+    let outstanding = sent;
+    let calls = 0;
+    for (let parsed = 0; parsed < sent; parsed += KiB) {
+      const ready = acks.add(KiB);
+      if (ready > 0) {
+        outstanding -= ready;
+        calls++;
+      }
+    }
+    expect(calls).toBe(3);
+    expect(outstanding).toBe(acks.pending);
+    expect(outstanding).toBeLessThan(BACKEND_LOW_WATERMARK_BYTES);
+  });
+
   it("default threshold stays below the backend low watermark", () => {
     expect(ACK_THRESHOLD_BYTES).toBeLessThan(BACKEND_LOW_WATERMARK_BYTES);
   });

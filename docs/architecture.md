@@ -555,7 +555,7 @@ write. Device layout, seen marks, agent modes and session records stay on the de
                                                                    ▼
  xterm.js ◄─write─ OutputScheduler (one pane per turn) ◄─ TerminalController ◄─ Channel<OutputChunk> (raw ArrayBuffer) ◄─ ChannelSink
      │
-     └─ write callback ─► AckBatcher (64 KiB) ─► session_acknowledge ─► FlowControl
+     └─ write callback ─► AckBatcher (95 KiB) ─► session_acknowledge ─► FlowControl
 ```
 
 `LocalShells::open` reserves a session slot, launches the shell, and attaches
@@ -585,7 +585,7 @@ H = 256 KiB and L = 96 KiB:
    blocks on its write.
 4. When `f < L`, the pump resumes.
 
-The view acknowledges in batches of k = 64 KiB, with at most one ack call in
+The view acknowledges in batches of k = 95 KiB, with at most one ack call in
 flight; a failed call is retried, never dropped. Once the view has parsed
 everything, at most k − 1 bytes remain unacknowledged, and k − 1 < L, so a
 paused session always resumes. Tests pin H, L, and k on both sides.

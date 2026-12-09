@@ -358,7 +358,7 @@ Cost: O(1) per event per host. Memory: one small record per host. Limit: status 
 
 | Mechanism | Design | Cost and limit |
 |---|---|---|
-| PTY backpressure | Unchanged window: pause above 256 KiB unacknowledged, resume below 96 KiB, acks in 64 KiB batches. The screen model reads the same tap and holds no queue. | At most 384 KiB in flight per session, 832 KiB worst case per session. |
+| PTY backpressure | Unchanged window: pause above 256 KiB unacknowledged, resume below 96 KiB, acks in 95 KiB batches. The screen model reads the same tap and holds no queue. | At most 384 KiB in flight per session, 832 KiB worst case per session. |
 | `HostExec` | One port to run an argv on a host with bounded output: a local process for This computer, an SSH exec channel for a saved host. Quoting per OS family in the domain. | Output capped per call (default 1 MiB), deadline per call (default 15 s). |
 | Preflight | Fixed probe scripts per OS family through `HostExec`. Results go to the inventory table read by the launcher, Settings and Host tools. | One round trip per probe group, 8 groups. A failed probe is recorded as failed. |
 | Palette ranking | Score ladder: label prefix 100, word prefix 60, keyword 50, label substring 40, keyword prefix 30, target substring 20, keyword substring 10, disabled minus 15. | O(commands x query length). No index below 2 000 commands. |
