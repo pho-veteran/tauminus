@@ -52,3 +52,5 @@ patchedDependencies:
   # Dispose the cursor timer and carry focus into the DOM renderer when WebGL retires.
   '@xterm/addon-webgl@0.19.0': patches/@xterm__addon-webgl@0.19.0.patch
   marked@17.0.4: patches/marked@17.0.4.patch
+  # Avoid rebuilding terminal rows for an already empty selection during output.
+  '@xterm/xterm@6.0.0': patches/@xterm__xterm@6.0.0.patch
