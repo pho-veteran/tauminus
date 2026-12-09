@@ -1187,6 +1187,18 @@ fn manage_clipboard_gate<R: tauri::Runtime>(app: &tauri::App<R>, sessions: Arc<S
     )));
 }
 
+fn terminal_session_config() -> SessionConfig {
+    let mut config = SessionConfig::default();
+    if cfg!(target_os = "macos") {
+        // Limit how many full flood batches can be ahead of another pane's
+        // keystroke in WKWebView. Keep the view's 64 KiB acknowledgements
+        // below the existing 96 KiB resume watermark.
+        config.watermarks = tauminus_domain::Watermarks::new(128 * 1024, config.watermarks.low())
+            .expect("the macOS pause watermark must exceed the resume watermark");
+    }
+    config
+}
+
 /// Builds every adapter and use case and hands them to Tauri as state. The
 /// app and the IPC tests share it, so a command never asks for state the
 /// app does not manage.
@@ -1199,7 +1211,7 @@ pub(crate) fn install<R: tauri::Runtime>(app: &tauri::App<R>, paths: Paths) {
         home,
         downloads,
     } = paths;
-    let sessions = Arc::new(SessionManager::new(SessionConfig::default()));
+    let sessions = Arc::new(SessionManager::new(terminal_session_config()));
     let transfers = Arc::new(zmodem::Transfers::default());
     sessions
         .set_transfer_host(Arc::clone(&transfers) as Arc<dyn tauminus_app::ports::TransferHost>);
@@ -1606,6 +1618,24 @@ mod ipc_tests;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_output_resumes_after_two_full_acknowledgements() {
+        use tauminus_domain::{FlowControl, FlowSignal};
+
+        let config = super::terminal_session_config();
+        let batch = 64 * 1024;
+        assert_eq!(config.flush_bytes, batch);
+        assert_eq!(config.watermarks.low(), 96 * 1024);
+        let mut flow = FlowControl::new(config.watermarks);
+        assert_eq!(flow.record_sent(batch), FlowSignal::Continue);
+        assert_eq!(flow.record_sent(batch), FlowSignal::Continue);
+        assert_eq!(flow.record_sent(batch), FlowSignal::Pause);
+        assert_eq!(flow.record_ack(batch), FlowSignal::Continue);
+        assert_eq!(flow.record_ack(batch), FlowSignal::Resume);
+        assert_eq!(flow.in_flight(), batch);
+    }
+
     use std::collections::BTreeSet;
     use std::path::Path;
 
