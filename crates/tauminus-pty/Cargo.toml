@@ -11,6 +11,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+bench-terminal-trace = []
+
 [dependencies]
 portable-pty.workspace = true
 # The local recovery journal uses Serde JSON and SHA-256 to preserve its existing on-disk format.

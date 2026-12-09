@@ -89,8 +89,9 @@ it("publishes all completed terminal scenarios and the reason an editor pane cou
       idleUntil: 2,
       textSeconds: 3,
       reducedMotionRequested: false,
+      renderersAtStart: ["webgl", "dom", "webgl", "dom"] as const,
     };
-    await finishBenchmark(shell, quiet, quiet, terminal);
+    await finishBenchmark(shell, [quiet, quiet, quiet, quiet], terminal);
     expect(commands).toHaveLength(1);
     const hex = /^xtask flood report ([\da-f]+)\r$/u.exec(commands[0]!)![1]!;
     const json = new TextDecoder().decode(
@@ -98,6 +99,7 @@ it("publishes all completed terminal scenarios and the reason an editor pane cou
     );
     expect(JSON.parse(json)).toMatchObject({
       ...terminal,
+      renderersAtEnd: ["dom", "dom", "dom", "dom"],
       editor: { error: "The editor benchmark needs a visible terminal" },
       spinnerMode: "animated",
       finishedAt: expect.any(Number),
