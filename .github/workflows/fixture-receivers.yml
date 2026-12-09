@@ -1,0 +1,53 @@
+name: Fixture receiver verification
+on:
+  push:
+    branches: [diagnostic/697-698-native-fixtures]
+permissions:
+  contents: read
+jobs:
+  receivers:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        source:
+          - 76709797be737f679c08e62558db7ae95dcf3c55
+          - 51330f737a177ac252474a6963ecaa94ccc8593b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.source == '51330f737a177ac252474a6963ecaa94ccc8593b' && 'refs/pull/737/head' || matrix.source }}
+          repository: ${{ matrix.source == '51330f737a177ac252474a6963ecaa94ccc8593b' && 'KKloudTarus/tauminus' || github.repository }}
+          persist-credentials: false
+      - name: Verify the exact fixture revision
+        run: test "$(git rev-parse HEAD)" = "${{ matrix.source }}"
+      - name: Install fixture dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libudev-dev libayatana-appindicator3-dev librsvg2-dev openssh-server tmux zlib1g-dev xvfb xauth libxkbcommon-dev
+          sudo mkdir -p /run/sshd
+          mkdir -p apps/desktop/dist
+          rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Check the saved vault and captured S3 PUT
+        run: |
+          set -eo pipefail
+          cargo test --locked -p tauminus-desktop --lib ipc_tests::s3_sync -- --color never | tee "$RUNNER_TEMP/s3.txt"
+          grep -Fx 'test ipc_tests::s3_sync::saved_s3_sync_delivers_status_and_the_encrypted_snippet ... ok' "$RUNNER_TEMP/s3.txt"
+          cargo test --locked -p tauminus-sync --lib 's3::' -- --color never
+      - name: Check subscriptions, trailing callbacks and reconnect output
+        if: matrix.source == '76709797be737f679c08e62558db7ae95dcf3c55'
+        run: |
+          set -eo pipefail
+          cargo fmt --all --check
+          python3 ci/secret_flow_test.py
+          cargo clippy --locked -p tauminus-desktop --lib --tests -p tauminus-ssh --test sftp -- -D warnings
+          for test_name in ipc_tests::status_subscriptions::status_subscription_limit_is_per_host_and_releases_one_slot ipc_tests::status_subscriptions::status_subscription_limit_keeps_all_agents_list_receivers ipc_tests::status_subscriptions::trailing_link_agent_and_sync_callbacks_are_checked_through_shutdown ipc_tests::sync_status_hides_the_token_of_a_saved_git_remote ipc_tests::session_discovery::saved_session_rescan_and_attach_publish_only_public_session_state; do
+            cargo test --locked -p tauminus-desktop --lib "$test_name" -- --exact --color never | tee "$RUNNER_TEMP/receiver.txt"
+            grep -Fx "test $test_name ... ok" "$RUNNER_TEMP/receiver.txt"
+          done
+          for test_name in reconnect_output_requires_the_receiver_and_checks_both_streams key_generation_failure_keeps_the_passphrase_out_of_its_diagnostic sftp_round_trip_reports_public_progress_across_reconnect; do
+            cargo test --locked -p tauminus-ssh --test sftp "$test_name" -- --exact --color never | tee "$RUNNER_TEMP/sftp.txt"
+            grep -Fx "test $test_name ... ok" "$RUNNER_TEMP/sftp.txt"
+          done
