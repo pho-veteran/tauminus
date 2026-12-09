@@ -62,6 +62,8 @@ export class OutputScheduler {
   #scheduled = false;
   #inputWindow = false;
   #bulkGranted = true;
+  readonly #awaitingEcho = new Set<Lane>();
+  #shortUntil = 0;
 
   constructor(options: {
     slice: number;
@@ -125,6 +127,31 @@ export class OutputScheduler {
     }, 1000 / 60);
   }
 
+  /** While a quiet WebGL pane waits for output, keep granting bulk work in
+   * shorter turns. Inputs that overlap share the first input's deadline. */
+  shortenForInput(lane: Lane): void {
+    if (!this.#active && this.#waiting.size === 0) return;
+    const at = this.now();
+    if (at >= this.#shortUntil) {
+      this.#awaitingEcho.clear();
+      this.#shortUntil = at + 50;
+    }
+    this.#awaitingEcho.add(lane);
+  }
+
+  finishInputFor(lane: Lane): void {
+    if (this.#shortUntil && this.#awaitingEcho.delete(lane) && this.#awaitingEcho.size === 0)
+      this.#shortUntil = 0;
+  }
+
+  bulkBudget(usual: number, at: number): number {
+    if (!this.#shortUntil) return usual;
+    if (at < this.#shortUntil) return Math.min(SHORT_TURN_MS, usual);
+    this.#awaitingEcho.clear();
+    this.#shortUntil = 0;
+    return usual;
+  }
+
   /** Whether `lane` holds no turn and waits for none. */
   isIdle(lane: Lane): boolean {
     return this.#active !== lane && !this.#waiting.has(lane);
@@ -169,6 +196,7 @@ export class OutputScheduler {
 
 /** Chunks a turn keeps with xterm.js at once. */
 const IN_FLIGHT = 2;
+const SHORT_TURN_MS = 2;
 
 /** One terminal's queue of output on its way to xterm.js. */
 export class Lane {
@@ -215,10 +243,11 @@ export class Lane {
     this.#shortTurns = shortTurns;
   }
 
-  yieldForInput(): void {
+  yieldForInput(renderer: "dom" | "webgl" = "dom"): void {
     // If this lane needs a bulk grant, delaying it also delays its own echo.
-    if (!this.#closed && this.#inFlight === 0 && this.#canWriteDirectly)
-      this.#scheduler.yieldForInput();
+    if (this.#closed || this.#inFlight > 0 || !this.#canWriteDirectly) return;
+    if (renderer === "webgl") this.#scheduler.shortenForInput(this);
+    else this.#scheduler.yieldForInput();
   }
 
   get hasQueued(): boolean {
@@ -236,6 +265,7 @@ export class Lane {
 
   push(data: Uint8Array): void {
     if (this.#closed || data.byteLength === 0) return;
+    this.#scheduler.finishInputFor(this);
     if (
       this.#canWriteDirectly &&
       (data.byteLength <= this.#scheduler.direct || this.#scheduler.hidden())
@@ -262,7 +292,9 @@ export class Lane {
     this.#turn = {
       started: undefined,
       progress: now(),
-      budgetMs: this.#shortTurns?.() ? Math.min(2, this.#scheduler.turnMs) : this.#scheduler.turnMs,
+      budgetMs: this.#shortTurns?.()
+        ? Math.min(SHORT_TURN_MS, this.#scheduler.turnMs)
+        : this.#scheduler.turnMs,
       cancelWatchdog: setTimer(() => this.#checkStall(), stallMs),
     };
     while (this.#turn && this.hasQueued && this.#inFlight < IN_FLIGHT) this.#sendNext();
@@ -272,6 +304,7 @@ export class Lane {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#scheduler.finishInputFor(this);
     this.#chunks = [];
     this.#head = 0;
     this.#endTurn();
@@ -328,7 +361,7 @@ export class Lane {
     const at = this.#scheduler.now();
     turn.progress = at;
     turn.started ??= at;
-    if (at - turn.started < turn.budgetMs) {
+    if (at - turn.started < this.#scheduler.bulkBudget(turn.budgetMs, at)) {
       if (this.hasQueued) {
         this.#sendNext();
         return;

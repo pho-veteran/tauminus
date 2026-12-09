@@ -93,6 +93,68 @@ describe("OutputScheduler", () => {
     expect(quiet.parsedBytes).toEqual([1]);
   });
 
+  it.each(["output", "timeout", "close"] as const)(
+    "continues bulk work while waiting for WebGL input and restores its budget on %s",
+    (finish) => {
+      const { scheduler, runOne, clock, advance } = setup();
+      const log: string[] = [];
+      const quiet = terminal(scheduler, "quiet", log);
+      const other = terminal(scheduler, "other", log);
+      const parsedBytes = [0, 0];
+      const floods = parsedBytes.map((_, index) =>
+        scheduler.lane(
+          (_chunk, parsed) => {
+            clock.now += 2;
+            parsed();
+          },
+          (n) => {
+            parsedBytes[index]! += n;
+          },
+        ),
+      );
+      for (const flood of floods) flood.push(bytes("z".repeat(80)));
+      quiet.lane.yieldForInput("webgl");
+      runOne();
+      expect(parsedBytes).toEqual([8, 0]);
+      other.lane.yieldForInput("webgl");
+      other.lane.push(bytes("!"));
+      quiet.lane.push(bytes(""));
+      runOne();
+      expect(parsedBytes).toEqual([8, 8]);
+      // Repeat just before expiry for the timeout case. Output and close must
+      // restore the longer turn with plenty of time left on the deadline.
+      advance(finish === "timeout" ? 40 : 4);
+      quiet.lane.yieldForInput("webgl");
+      if (finish === "timeout") advance(2);
+      else if (finish === "close") quiet.lane.close();
+      else {
+        quiet.lane.push(bytes("X"));
+        expect(log).toEqual(["other:!", "quiet:X"]);
+        quiet.parseAll();
+        expect(quiet.parsedBytes).toEqual([1]);
+      }
+      runOne();
+      expect(parsedBytes).toEqual([32, 8]);
+    },
+  );
+
+  it("shortens the running turn when a quiet WebGL pane receives input", () => {
+    const { scheduler, runOne, clock } = setup();
+    const log: string[] = [];
+    const flood = terminal(scheduler, "flood", log, clock);
+    const other = terminal(scheduler, "other", log, clock);
+    const quiet = terminal(scheduler, "quiet", log);
+    flood.lane.push(bytes("f".repeat(80)));
+    other.lane.push(bytes("o".repeat(80)));
+    runOne();
+    flood.parseOne(1);
+    quiet.lane.yieldForInput("webgl");
+    flood.parseOne(2);
+    runOne();
+    expect(log).toEqual(["flood:ffff", "flood:ffff", "flood:ffff", "other:oooo", "other:oooo"]);
+    expect(flood.parsedBytes).toEqual([4, 4]);
+  });
+
   it.each(["waiting", "active"] as const)(
     "drains a typing lane's own %s output before its echo without an input timer",
     (state) => {
@@ -103,6 +165,7 @@ describe("OutputScheduler", () => {
       if (state === "active") runOne();
       const previousTimers = timers.size;
       typing.lane.yieldForInput();
+      typing.lane.yieldForInput("webgl");
       expect(timers.size).toBe(previousTimers);
       typing.lane.push(bytes("X"));
       runTasks();
