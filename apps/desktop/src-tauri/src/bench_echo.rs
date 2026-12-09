@@ -20,6 +20,7 @@ pub(crate) fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     if std::env::var_os("TAUMINUS_BENCH_OUT").is_none() {
         return builder;
     }
+    wry::bench_terminal_ownership::enable(tauminus_pty::bench_probe::elapsed_ms);
     let trace = Arc::new(Trace {
         channel: AtomicU64::new(u64::MAX),
         quiet_session: AtomicU64::new(u64::MAX),
@@ -61,6 +62,14 @@ pub(crate) fn calibrate<R: Runtime>(message: &InvokeMessage<R>) {
     };
 
     if command == "session_write" {
+        let scheme = message
+            .headers()
+            .get("tauri-callback")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u32>().ok())
+            .and_then(|callback| {
+                wry::bench_terminal_ownership::take_request(callback).map(|time| (callback, time))
+            });
         if id == trace.quiet_session.load(Ordering::Relaxed)
             && let Some(key @ ("X" | "Y")) = payload.get("data").and_then(serde_json::Value::as_str)
         {
@@ -68,6 +77,15 @@ pub(crate) fn calibrate<R: Runtime>(message: &InvokeMessage<R>) {
             let index = trace.input_index.fetch_add(1, Ordering::Relaxed);
             let native_ms = tauminus_pty::bench_probe::elapsed_ms();
             tauminus_pty::bench_probe::begin(sequence, index, key.as_bytes()[0]);
+            if let Some((callback, scheme_ms)) = scheme {
+                tracing::debug!(
+                    sequence,
+                    index,
+                    callback,
+                    scheme_ms,
+                    "bench quiet scheme entry"
+                );
+            }
             tracing::debug!(sequence, index, native_ms, "bench quiet input entered");
         }
         return;
@@ -81,6 +99,16 @@ pub(crate) fn calibrate<R: Runtime>(message: &InvokeMessage<R>) {
     else {
         return;
     };
+    wry::bench_terminal_ownership::select(channel);
+    for mark in wry::bench_terminal_ownership::take() {
+        tracing::debug!(
+            channel = mark.channel,
+            index = mark.index,
+            before_ms = mark.before,
+            after_ms = mark.after,
+            "bench quiet WK evaluate"
+        );
+    }
     trace.channel.store(u64::from(channel), Ordering::Relaxed);
     trace.quiet_session.store(id, Ordering::Relaxed);
     trace.sequence.store(u64::from(sequence), Ordering::Relaxed);

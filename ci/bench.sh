@@ -19,7 +19,7 @@ app=$1
 tools=$(cd "$2" && pwd)
 mkdir -p "$3"
 out=$(cd "$3" && pwd)
-rm -f "$out/report.json" "$out/report.json.log" "$out/samples.csv"
+rm -f "$out/report.json" "$out/report.json.log" "$out/samples.csv" "$out/webkit-processes.tsv"
 
 now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 
@@ -95,7 +95,22 @@ while [ ! -s "$out/report.json" ] && [ $SECONDS -lt $timeout ] && kill -0 "$app_
     web=$(webkit_only $pids)
   fi
   # shellcheck disable=SC2086 # word splitting turns the lists into arguments
-  echo "$(now_ms),$(rss_kib "$app_pid"),$(rss_kib $web)" >> "$out/samples.csv"
+  at=$(now_ms)
+  app_rss=$(rss_kib "$app_pid")
+  if [ "$kernel" = Darwin ]; then
+    total=0
+    for pid in $web; do
+      # Read the same PID once for the aggregate and its process time series.
+      comm_rss=$(ps -o rss=,comm= -p "$pid" 2> /dev/null || true)
+      if read -r rss comm <<< "$comm_rss" && [[ "$rss" =~ ^[0-9]+$ ]]; then
+        printf '%s\t%s\t%s\t%s\n' "$at" "$pid" "$rss" "$comm" >> "$out/webkit-processes.tsv"
+        total=$((total + rss))
+      fi
+    done
+  else
+    total=$(rss_kib $web)
+  fi
+  echo "$at,$app_rss,$total" >> "$out/samples.csv"
   sleep 1
 done
 

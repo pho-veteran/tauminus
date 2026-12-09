@@ -31,6 +31,7 @@ type Send = (options: {
 function fixture(
   fetch: typeof globalThis.fetch,
   limits?: readonly [count: number, bytes: number, checkpoints: number],
+  userAgent = "Mozilla/5.0 (X11; Linux x86_64)",
 ) {
   const runCallback = vi.fn<(id: number, value: unknown) => void>();
   const postMessage = vi.fn<(value: string) => void>();
@@ -64,6 +65,7 @@ function fixture(
   const decode = vi.fn<typeof atob>(atob);
   const context = createContext({
     window,
+    navigator: { userAgent },
     fetch,
     AbortController,
     Event,
@@ -154,6 +156,42 @@ it("decodes delayed replies only in the document that issued the request", async
   expect(reloaded.parse).not.toHaveBeenCalled();
   expect(reloaded.decode).not.toHaveBeenCalled();
   expect(reloaded.runCallback).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["Macintosh; Intel Mac OS X 10_15", "high"],
+  ["Windows NT 10.0; Win64; x64", "auto"],
+  ["X11; Linux x86_64", "auto"],
+])("selects fetch priority for short terminal writes on %s", async (platform, shortWrite) => {
+  const requests: [string, RequestPriority | undefined][] = [];
+  const receiver = fixture(
+    async (url, options) => {
+      if (options?.method === "HEAD") return new Response(null, { status: 405 });
+      if (typeof url !== "string") throw new Error("Expected an IPC URL");
+      requests.push([url, options?.priority]);
+      return success();
+    },
+    undefined,
+    `Mozilla/5.0 (${platform}) AppleWebKit/605.1.15`,
+  );
+  const cases = [
+    { cmd: "session_write", payload: { id: 1, data: "é" }, priority: shortWrite },
+    { cmd: "session_write_bytes", payload: { id: 1, data: [27, 91, 77] }, priority: shortWrite },
+    { cmd: "session_write", payload: { id: 1, data: "a".repeat(2048) }, priority: "auto" },
+    {
+      cmd: "session_write_bytes",
+      payload: { id: 1, data: Array(600).fill(255) },
+      priority: "auto",
+    },
+    { cmd: "session_acknowledge", payload: { id: 1, bytes: 65536 }, priority: "auto" },
+    { cmd: "plugin:__TAURI_CHANNEL__|fetch", payload: {}, priority: "auto" },
+  ];
+  await Promise.all(
+    cases.map(({ cmd, payload }, index) =>
+      receiver.send({ cmd, payload, callback: 1 + 2 * index, error: 2 + 2 * index }),
+    ),
+  );
+  expect(requests).toEqual(cases.map(({ cmd, priority }) => ["ipc://localhost/" + cmd, priority]));
 });
 
 it("a definitive refusal calls the error callback exactly once without retrying", async () => {

@@ -6,6 +6,7 @@
   const key = __INVOKE_KEY__;
   const api = window.__TAURI_INTERNALS__;
   const encode = new TextEncoder();
+  const macOS = /\bMacintosh\b/.test(navigator.userAgent);
   const epoch = crypto.getRandomValues(new Uint32Array(4)).join("-");
   const checkpointDocument = Math.floor((globalThis.performance?.timeOrigin ?? Date.now()) * 1000);
   const frame = 24 * 1024;
@@ -269,8 +270,13 @@
         let cancel;
         try {
           const posted = (async () => {
+            // A keypress shares WebKit's request queue with bulk channel fetches.
+            // Leave large pastes at the default priority.
+            const keyWrite = macOS && item.size <= 1024 &&
+              (item.cmd === "session_write" || item.cmd === "session_write_bytes");
             const response = await fetch(api.convertFileSrc(item.cmd, "ipc"), {
               method: "POST", headers: item.headers, body: item.wire, signal: item.abort?.signal,
+              priority: keyWrite ? "high" : "auto",
             });
             if (!item.live) return null;
             const type = (response.headers.get("content-type") || "").split(",")[0];

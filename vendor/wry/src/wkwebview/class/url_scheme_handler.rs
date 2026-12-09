@@ -66,6 +66,8 @@ extern "C" fn start_task(
     tracing::info_span!(parent: None, "wry::custom_protocol::handle", uri = tracing::field::Empty)
       .entered();
 
+  #[cfg(feature = "bench-terminal-ownership")]
+  let entered = crate::bench_terminal_ownership::scheme_start();
   let task_key = task.hash(); // hash by task object address
   let task_uuid = webview.add_custom_task_key(task_key);
   // Dropped on every exit path, including a responder that is never called.
@@ -135,6 +137,12 @@ extern "C" fn start_task(
       }
     }
 
+    #[cfg(feature = "bench-terminal-ownership")]
+    if http_request.uri_ref().is_some_and(|uri| uri.path() == "/session_write") {
+      let callback = http_request.headers_ref().and_then(|headers| headers.get("tauri-callback"))
+        .and_then(|value| value.to_str().ok()).and_then(|value| value.parse().ok());
+      crate::bench_terminal_ownership::scheme_request(callback, entered);
+    }
     let respond_with_404 = || {
       let urlresponse = NSHTTPURLResponse::alloc();
       let response = NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(

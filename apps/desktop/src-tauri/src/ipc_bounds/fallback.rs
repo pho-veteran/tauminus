@@ -26,7 +26,27 @@ static WAKE: Mutex<Option<watch::Sender<Option<Url>>>> = Mutex::new(None);
 
 pub(crate) fn configure(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     wry::protocol_body::set_reader(super::read_body, wake);
-    builder.invoke_system(include_str!("transport.js"))
+    let (role, script) = match std::env::var("TAUMINUS_BENCH_INPUT_PRIORITY").as_deref() {
+        Ok("control") => ("control", include_str!("transport.control.js")),
+        Ok("candidate") => ("candidate", include_str!("transport.candidate.js")),
+        _ => return builder.invoke_system(include_str!("transport.js")),
+    };
+    let original = "const response = await fetch(api.convertFileSrc(item.cmd,";
+    assert_eq!(script.matches(original).count(), 1);
+    let marked = script.replacen(original, "const response = await benchFetch(item.cmd, item.wire, item.callback, api.convertFileSrc(item.cmd,", 1);
+    let insertion = "  const encode = new TextEncoder();";
+    assert_eq!(marked.matches(insertion).count(), 1);
+    let mark = r#"  const encode = new TextEncoder();
+      function benchFetch(cmd, wire, callback, url, init) {
+        if (cmd === "session_write") {
+          const probe = window.tauminusBenchKey;
+          if (probe && wire === probe.wire) probe.stamp(callback, init.priority ?? "auto");
+        }
+        return fetch(url, init);
+      }"#;
+    builder
+        .invoke_system(marked.replacen(insertion, mark, 1))
+        .append_invoke_initialization_script(format!("window.tauminusBenchTransport = '{role}';"))
 }
 
 fn wake(label: &str, uri: &Uri) {

@@ -42,6 +42,7 @@ ps() {
         2|3|4) echo WebKitWebProcess ;;
         *) echo shell ;;
       esac ;;
+    '-o rss=,comm= -p') echo "rss $node" >> "$calls"; echo "$((100 + node)) /fixture/WebKit.$node" ;;
     '-o rss= -p') echo "rss $node" >> "$calls"; echo "$((100 + node))" ;;
     *) echo "unexpected ps: $*" >> "$calls"; return 1 ;;
   esac
@@ -89,6 +90,8 @@ for platform in Darwin Linux; do
   if [[ "$platform" == Darwin ]]; then
     [[ "$(grep -cx display-link "$calls")" == 1 ]]
     grep -qx 'native display sample' "$work/Darwin/display-power.txt"
+    awk -F '\t' 'NF != 4 || $4 !~ /WebKit/ { exit 1 } { a[$1] += $3; n[$1]++ }
+      END { if (a[1000] != 211 || a[2000] != 212 || n[1000] != 2 || n[2000] != 2) exit 1 }' "$work/Darwin/webkit-processes.tsv"
     totals=(211 212)
     queries=(xpc xpc)
     reads=(0 5 6 0 5 7)

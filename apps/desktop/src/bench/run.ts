@@ -66,7 +66,15 @@ interface ProbeTimeoutDebug {
   tail: string;
 }
 
+type FetchMark = { callback: number; at: number; priority: string };
+declare global {
+  interface Window {
+    tauminusBenchTransport?: "control" | "candidate";
+    tauminusBenchKey?: { wire: string; stamp(callback: number, priority: string): void };
+  }
+}
 interface ProbeTiming {
+  fetchMark?: FetchMark;
   key: string;
   ambiguous: boolean;
   inputAt: number;
@@ -230,6 +238,16 @@ export async function probe(
         }
       },
     };
+    let fetchMark: FetchMark | undefined;
+    const id = "sessionId" in pane ? pane.sessionId : undefined;
+    if (window.tauminusBenchTransport && typeof id === "number") {
+      window.tauminusBenchKey = {
+        wire: JSON.stringify({ id, data: key }),
+        stamp(callback, priority) {
+          fetchMark ??= { callback, at: epoch(), priority };
+        },
+      };
+    }
     const finish = (painted: boolean) => {
       const finished = performance.now();
       pane.benchmarkOutput = undefined;
@@ -248,11 +266,13 @@ export async function probe(
             chunksHex: receivedBytes.map((b) => b.toString(16).padStart(2, "0")).join(""),
             tail: tail(pane, 4),
           };
+      delete window.tauminusBenchKey;
       terminal.input("\u007f");
       resolve({
         key,
         ambiguous,
         inputAt: performance.timeOrigin + started,
+        ...(fetchMark && { fetchMark }),
         firstOutputAt,
         echoOutputAt: matchedEcho?.outputAt ?? null,
         echoMessageIndex: matchedEcho?.messageIndex ?? null,
@@ -831,6 +851,7 @@ export async function finishBenchmark(
   const report = {
     ...terminal,
     renderersAtEnd,
+    inputTransport: window.tauminusBenchTransport,
     editor,
     userAgent: navigator.userAgent,
     grid: { cols: quiet.terminal.cols, rows: quiet.terminal.rows },
