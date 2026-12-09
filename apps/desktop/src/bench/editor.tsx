@@ -5,6 +5,7 @@ import type { EditorView } from "@codemirror/view";
 import { createRoot, type Root } from "react-dom/client";
 
 import type { Workbench } from "@/app/workbench.ts";
+import type * as EditorChunk from "@/features/editor/codemirror.ts";
 import { EditorPane } from "@/features/editor/EditorPane.tsx";
 import { EditorStore } from "@/features/editor/editor-store.ts";
 import { GitDiffTab } from "@/features/inspector/GitDiffTab.tsx";
@@ -138,7 +139,12 @@ async function diffOpen(host: HTMLElement, wide: boolean) {
 const reportMs = (value: number) => Math.round(value * 100) / 100;
 
 /** Repeat the workload with observers after the gated measurements. */
-async function frameControl(host: HTMLElement, view: EditorView, line: () => HTMLElement | null) {
+async function frameControl(
+  host: HTMLElement,
+  view: EditorView,
+  line: () => HTMLElement | null,
+  saveSamples?: (samples: unknown) => void,
+) {
   const samples = [];
   const messageTimes: number[] = [];
   const channel = new MessageChannel();
@@ -203,6 +209,7 @@ async function frameControl(host: HTMLElement, view: EditorView, line: () => HTM
   } finally {
     marker.remove();
   }
+  saveSamples?.({ edits: samples, spanMs: controls });
   // The native report travels through cmd.exe as a single hex-encoded command.
   // Keep one paired sample and aggregates. Preserve full precision for ranking.
   const atP95 = samples.toSorted((a, b) => a.totalMs - b.totalMs)[
@@ -236,6 +243,7 @@ export async function editorBenchmark(
   neighbour: Pick<TerminalController, "terminal">,
   flood: () => Promise<void>,
   observeFrames = import.meta.env.VITE_TAUMINUS_BENCH_EDITOR_FRAMES === "1",
+  record?: (section: string, value: unknown) => void,
 ) {
   const { left, top, width, height } = slot.getBoundingClientRect();
   const other = neighbour.terminal.element;
@@ -269,9 +277,40 @@ export async function editorBenchmark(
     );
     const response = await files.read(project, path);
     const line = () => host.querySelector<HTMLElement>(".cm-content .cm-line");
-    async function openEditor(root: Root) {
+    const trace = observeFrames ? record : undefined;
+    async function openEditor(root: Root, label: string) {
       let arrived = NaN;
-      const store = new EditorStore();
+      const stages = {
+        chunkRequested: NaN,
+        chunkReady: NaN,
+        documentStarted: NaN,
+        documentCreated: NaN,
+        mountStarted: NaN,
+        mountReturned: NaN,
+        firstMatchingFrame: NaN,
+        receiver: NaN,
+      };
+      const load = async (): Promise<typeof EditorChunk> => {
+        stages.chunkRequested = performance.now();
+        const cm = await import("@/features/editor/codemirror.ts");
+        stages.chunkReady = performance.now();
+        return {
+          ...cm,
+          createDocument(setup) {
+            stages.documentStarted = performance.now();
+            const state = cm.createDocument(setup);
+            stages.documentCreated = performance.now();
+            return state;
+          },
+          mountView(...args) {
+            stages.mountStarted = performance.now();
+            const view = cm.mountView(...args);
+            stages.mountReturned = performance.now();
+            return view;
+          },
+        };
+      };
+      const store = new EditorStore(trace ? load : undefined);
       root.render(<EditorPane shell={shell} projectId={project} store={store} />);
       store.open({
         projectId: project,
@@ -289,14 +328,28 @@ export async function editorBenchmark(
           write: () => Promise.reject(new Error("Unexpected editor save")),
         },
       });
-      const shown = await painted(
-        () => line()?.textContent === "line 1" && !!line()?.getClientRects().length,
-      );
+      const shown = await painted(() => {
+        const matched = line()?.textContent === "line 1" && !!line()?.getClientRects().length;
+        if (trace && matched && Number.isNaN(stages.firstMatchingFrame))
+          stages.firstMatchingFrame = performance.now();
+        return matched;
+      });
       const content = host.querySelector<HTMLElement>(".cm-content")!;
       const { EditorView } = await import("@codemirror/view");
       const view = EditorView.findFromDOM(content);
       if (!view || view.state.doc.lines !== 50_000)
         throw new Error("Incomplete benchmark document");
+      if (trace) {
+        stages.receiver = shown;
+        trace(label, {
+          origin: "file reply in files.read; offsets in milliseconds",
+          timeOrigin: performance.timeOrigin,
+          fileReply: arrived,
+          offsets: Object.fromEntries(
+            Object.entries(stages).map(([stage, at]) => [stage, at - arrived]),
+          ),
+        });
+      }
       return { view, openMs: shown - arrived };
     }
     const results: {
@@ -311,7 +364,7 @@ export async function editorBenchmark(
     } = { errors: [] };
     const root = createRoot(host);
     try {
-      const { view, openMs } = await openEditor(root);
+      const { view, openMs } = await openEditor(root, "coldOpen");
       results.openMs = openMs;
       view.focus();
       const latencies: number[] = [];
@@ -361,15 +414,31 @@ export async function editorBenchmark(
     if (observeFrames) {
       host.style.left = left + "px";
       host.style.width = width + "px";
-      const diagnosticRoot = createRoot(host);
-      try {
-        const { view } = await openEditor(diagnosticRoot);
-        view.focus();
-        results.frameControl = await frameControl(host, view, line);
-      } catch (error) {
-        results.frameControl = { error: String(error).slice(0, 160) };
-      } finally {
-        diagnosticRoot.unmount();
+      const modes = trace ? (["continuous", "onDemand"] as const) : (["continuous"] as const);
+      for (const mode of modes) {
+        const diagnosticRoot = createRoot(host);
+        try {
+          // oxlint-disable-next-line no-await-in-loop -- separate passes use the original file, with an empty undo history
+          const { view } = await openEditor(diagnosticRoot, mode + "WarmOpen");
+          view.focus();
+          const save = trace ? (raw: unknown) => trace(mode + "Samples", raw) : undefined;
+          if (mode === "continuous") {
+            // oxlint-disable-next-line no-await-in-loop -- the official typing window has a continuously pending frame
+            await frameWindow(async () => {
+              results.frameControl = await frameControl(host, view, line, save);
+            });
+          } else {
+            // oxlint-disable-next-line no-await-in-loop -- reproduce the previous control after the matched pass
+            const summary = await frameControl(host, view, line, save);
+            trace?.("onDemandSummary", summary);
+          }
+        } catch (error) {
+          const failure = { error: String(error).slice(0, 160) };
+          if (mode === "continuous") results.frameControl = failure;
+          trace?.(mode + "Error", failure);
+        } finally {
+          diagnosticRoot.unmount();
+        }
       }
     }
     return results;

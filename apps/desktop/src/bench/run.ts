@@ -741,17 +741,41 @@ export async function finishBenchmark(
   },
 ) {
   let editor;
+  const diagnostics: Record<string, unknown> = {};
   try {
     const { editorBenchmark } = await import("./editor.tsx");
     const slot = quiet.terminal.element;
     if (!slot) throw new Error("The editor benchmark needs a visible terminal");
-    editor = await editorBenchmark(shell, slot, neighbour, async () => {
-      type(neighbour, "xtask flood text 100 editor");
-      if (!(await waitFor(() => floodFinished(neighbour, "editor"), 300_000)))
-        throw new Error("The editor's 100 MiB flood did not finish");
-    });
+    editor = await editorBenchmark(
+      shell,
+      slot,
+      neighbour,
+      async () => {
+        type(neighbour, "xtask flood text 100 editor");
+        if (!(await waitFor(() => floodFinished(neighbour, "editor"), 300_000)))
+          throw new Error("The editor's 100 MiB flood did not finish");
+      },
+      undefined,
+      (section, value) => {
+        diagnostics[section] = value;
+      },
+    );
   } catch (error) {
     editor = { error: error instanceof Error ? error.message : String(error) };
+  }
+  if (Object.keys(diagnostics).length) {
+    // Each ASCII piece fits inside a 1 KiB canonical PTY line even after hex encoding.
+    const pieces = JSON.stringify(diagnostics).match(/.{1,360}/gu) ?? [];
+    for (const [index, piece] of pieces.entries()) {
+      note(quiet, `editor-trace ${index + 1}/${pieces.length} ${piece}`);
+      const marker = pendingNotes.get(quiet.terminal)!;
+      // oxlint-disable-next-line no-await-in-loop -- wait for the shell to consume the preceding piece
+      const atPrompt = await waitFor(() => {
+        const lines = tail(quiet, quiet.terminal.rows).split("\n");
+        return !!lines.at(-1)?.trim() && lines.slice(0, -1).includes(`flood-done ${marker}`);
+      }, 5000);
+      if (!atPrompt) break;
+    }
   }
   const report = {
     ...terminal,
