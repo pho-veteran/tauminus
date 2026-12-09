@@ -53,6 +53,7 @@ REMOVED = {
     "apps/desktop/src/features/snippets/SnippetHosts.tsx",
     "apps/desktop/src/features/history/HistoryDialog.tsx",
     "apps/desktop/src/features/recording/RecordingsDialog.tsx",
+    "apps/desktop/src/features/serial/SerialDialog.tsx",
     "apps/desktop/src/features/sync/SyncDialog.tsx",
     "apps/desktop/src/features/sync/SyncDialog.test.tsx",
     "apps/desktop/src/features/triggers/TriggersDialog.tsx",
@@ -65,6 +66,22 @@ IDENTIFIERS = re.compile(
     r"\b(AiSettingsStore|AiTransport|AiKey|SnippetHosts|session_probe|ssh_open|"
     r"sftp_edit|edit_done|edits_status|tmux_open|tmux_pane_attach|"
     r"tmux_new_window|tmux_detach)\b"
+)
+# These names are still valid in migrations or unrelated modules.
+FILE_IDENTIFIERS = {
+    Path("crates/tauminus-domain/src/hosts.rs"): re.compile(
+        r"^\s*(?:pub(?:\([^)]*\))?\s+)?(ai_output|tmux_tabs|tmux)\s*:"
+    ),
+    Path("crates/tauminus-domain/src/ssh.rs"): re.compile(r"\b(?:struct|enum|type)\s+(Tmux|TmuxSession)\b"),
+    Path("apps/desktop/src/features/terminal/controller.ts"): re.compile(
+        r"\bconst\s+(RECONNECT_DELAYS|MAX_RECONNECTS|STABLE_MS|RECONNECTS_PER_HOST|"
+        r"LOSS_WINDOW_MS|MAX_LOSSES|AWAY_MS|REFUSAL_MS|WAKE_MS)\b"
+    ),
+}
+OLD_ACTIONS = re.compile(r"""["'`](ai\.(?!json["\x27\x60])[\w.-]+|ssh\.connect|theme\.cycle)["'`]""")
+# The one-time removal of the old settings file is still required.
+REMOVE_AI_FILE = re.compile(
+    r'\bremove_file\(\s*\w+\.join\(\s*"ai\.json"\s*,?\s*\)\s*,?\s*\)'
 )
 GENERATED_BINDINGS = Path("apps/desktop/src/ipc/bindings.ts")
 AI_INVOKE = re.compile(r'\b__TAURI_INVOKE(?:<[^(\n]+>)?\(\s*"(ai_\w+)"')
@@ -90,7 +107,21 @@ def findings(root):
         file = root / path
         if not file.is_file() or file.is_symlink():
             continue
-        for line_no, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
+        local_patterns = []
+        if path in FILE_IDENTIFIERS:
+            local_patterns.append(FILE_IDENTIFIERS[path])
+        if path.is_relative_to("apps/desktop/src") and ".test." not in path.name and ".spec." not in path.name:
+            local_patterns.append(OLD_ACTIONS)
+        source = file.read_text(encoding="utf-8")
+        if path.suffix == ".rs" and '"ai.json"' in source:
+            # Preserve source lines when the removal call spans several lines.
+            source = REMOVE_AI_FILE.sub(lambda m: m[0].replace('"ai.json"', '""'), source)
+        for line_no, line in enumerate(source.splitlines(), 1):
+            if path.suffix == ".rs" and '"ai.json"' in line:
+                yield f"{path.as_posix()}:{line_no}: retired identifier ai.json"
+            for pattern in local_patterns:
+                for identifier in pattern.findall(line):
+                    yield f"{path.as_posix()}:{line_no}: retired identifier {identifier}"
             match = IDENTIFIERS.search(line)
             if match:
                 yield f"{path.as_posix()}:{line_no}: retired identifier {match[0]}"

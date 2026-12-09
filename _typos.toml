@@ -15,6 +15,10 @@ extend-ignore-re = [
     'ba stion', 'Bad configuration option: compresion',
     # Literal less option and abbreviated Vim command in the guard fixtures.
     'less -ooutput\b', '\bexecut "!true"',
+    # Filename suffix typed after the terminal has echoed its prefix.
+    '"ine\.md "',
+    # Only the encoded payload of a test certificate or key.
+    '-----BEGIN (?:CERTIFICATE|PRIVATE KEY)-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+-----END (?:CERTIFICATE|PRIVATE KEY)-----',
 ]
 
 [default.extend-words]
@@ -32,6 +36,8 @@ tauminus = "tauminus"
 [default.extend-identifiers]
 # Linux truncates the WebKit process name to 15 bytes in /proc/PID/stat.
 WebKitWebProces = "WebKitWebProces"
+# Device ID field returned by xcrun simctl.
+udid = "udid"
 
 [type.xterm-webgl-patch]
 extend-glob = ["@xterm__addon-webgl@0.19.0.patch"]

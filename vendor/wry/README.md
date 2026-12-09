@@ -293,14 +293,14 @@ Wry uses a set of feature flags to toggle several advanced features.
     <tr>
       <td align="center" valign="middle">
         <a href="https://crabnebula.dev" target="_blank">
-          <img src=".github/sponsors/crabnebula.svg" alt="CrabNebula" width="283">
+          <img src="https://raw.githubusercontent.com/tauri-apps/wry/77a538dbd176c31ea3f354ff0c80d1b698862106/.github/sponsors/crabnebula.svg" alt="CrabNebula" width="283">
         </a>
       </td>
     </tr>
   </tbody>
 </table>
 
-For the complete list of sponsors please visit our [website](https://tauri.app#sponsors) and [Open Collective](https://opencollective.com/tauri).
+For the complete list of sponsors please visit our [website](https://tauri.app/) and [Open Collective](https://opencollective.com/tauri).
 
 ### License
 

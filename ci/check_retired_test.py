@@ -64,6 +64,50 @@ class DeletionMapTest(unittest.TestCase):
                 f"apps/desktop/src/app/{name}: retired path is present" for name in retired
             ])
 
+    def test_retired_actions_settings_and_reconnect_loop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "--quiet", str(root)], check=True)
+            files = {
+                "apps/desktop/src/app/commands.ts": (
+                    'const entries = ["ssh.connect", "theme.cycle", "ai.settings", "ai.preview"];',
+                    ["ssh.connect", "theme.cycle", "ai.settings", "ai.preview"],
+                ),
+                "apps/desktop/src/features/terminal/controller.ts": (
+                    "const MAX_RECONNECTS = 25;", ["MAX_RECONNECTS"],
+                ),
+                "crates/tauminus-domain/src/hosts.rs": (
+                    "    pub(crate) tmux_tabs: Option<bool>,", ["tmux_tabs"],
+                ),
+                "crates/tauminus-domain/src/ssh.rs": (
+                    "pub struct TmuxSession(String);", ["TmuxSession"],
+                ),
+                "apps/desktop/src-tauri/src/ai_preferences.rs": (
+                    'std::fs::write(dir.join("ai.json"), b"{}");', ["ai.json"],
+                ),
+                "apps/desktop/src-tauri/src/lib.rs": (
+                    'fs::remove_file(\n  config_dir.join("ai.json"),\n);', [],
+                ),
+                # Current checks and migrations can still read the old names.
+                "apps/desktop/src/app/commands.test.tsx": (
+                    'expect(actions.get("theme.cycle")).toBeUndefined();', [],
+                ),
+                "crates/tauminus-store/src/interchange.rs": (
+                    'let old = "ai_output";', [],
+                ),
+            }
+            expected = []
+            for name, (body, symbols) in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(body, encoding="utf-8")
+                expected.extend(f"{name}:1: retired identifier {s}" for s in symbols)
+            serial = "apps/desktop/src/features/serial/SerialDialog.tsx"
+            (root / serial).parent.mkdir(parents=True)
+            (root / serial).touch()
+            expected.append(f"{serial}: retired path is present")
+            self.assertCountEqual(findings(root), expected)
+
     def test_retired_paths_and_commands_in_the_working_tree(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
