@@ -4,6 +4,7 @@
 //! Files over IPC: SFTP sessions to saved hosts, folders on this machine,
 //! and the transfers between them.
 
+pub(crate) mod grants;
 pub(crate) mod local;
 pub(crate) mod recovery;
 
@@ -22,6 +23,7 @@ use tauminus_domain::{LocalOs, Start, TransferLimits, local_name, native_transfe
 use tauri::State;
 use tauri::ipc::Channel;
 
+use self::grants::{TransferAccess, TransferGrants};
 use crate::ipc::{CommandError, ErrorCode};
 use crate::ssh::{PromptBroker, PromptRequest};
 
@@ -348,7 +350,8 @@ pub(crate) async fn sftp_open(
     clippy::needless_pass_by_value,
     reason = "Tauri injects State by value into command handlers"
 )]
-pub(crate) fn sftp_close(files: State<'_, Arc<Files>>, id: u32) {
+pub(crate) fn sftp_close(files: State<'_, Arc<Files>>, grants: State<'_, TransferGrants>, id: u32) {
+    grants.close(id);
     files.close(session(id));
 }
 
@@ -423,10 +426,14 @@ pub(crate) struct DirectoryWork {
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn sftp_change(
+    grants: State<'_, TransferGrants>,
     files: State<'_, Arc<Files>>,
     id: u32,
     change: ChangeSpec,
+    plan: u32,
 ) -> Result<Option<DirectoryWork>, CommandError> {
+    let grants = grants.plan(plan)?;
+    check_sftp_change(&grants, &files, id, &change).await?;
     let sftp = || files.sftp(session(id));
     let result = match &change {
         ChangeSpec::Mkdir { path } => {
@@ -459,6 +466,7 @@ pub(crate) async fn sftp_change(
                     *interactive,
                 )
                 .await?;
+            grants.stage(&files, row, None);
             return Ok(Some(DirectoryWork {
                 id: u32::try_from(row).map_err(invalid)?,
                 work_path,
@@ -491,6 +499,46 @@ pub(crate) async fn sftp_change(
     result.map(|()| None).map_err(sftp_failed)
 }
 
+async fn check_sftp_change(
+    plan: &grants::TransferPlan,
+    files: &Files,
+    id: u32,
+    change: &ChangeSpec,
+) -> Result<(), CommandError> {
+    match change {
+        ChangeSpec::TransferMkdir { parent, name, .. } => {
+            checked(name)?;
+            plan.remote(files, id, checked(parent)?, TransferAccess::Write)
+                .await?;
+        }
+        ChangeSpec::SealDirectory { .. } => {}
+        ChangeSpec::Chmod { path, .. } => {
+            let path = checked(path)?;
+            plan.remote(files, id, path, TransferAccess::Write).await?;
+        }
+        ChangeSpec::Mkdir { path }
+        | ChangeSpec::RemoveFile { path }
+        | ChangeSpec::RemoveDir { path } => {
+            let path = checked(path)?;
+            let parent = tauminus_domain::remote_parent(path)
+                .ok_or_else(|| invalid("Missing parent folder"))?;
+            plan.remote(files, id, parent, TransferAccess::Write)
+                .await?;
+        }
+        ChangeSpec::Rename { from, to } => {
+            let from = checked(from)?;
+            let to = checked(to)?;
+            for path in [from, to] {
+                let parent = tauminus_domain::remote_parent(path)
+                    .ok_or_else(|| invalid("Missing parent folder"))?;
+                plan.remote(files, id, parent, TransferAccess::Write)
+                    .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A folder on this machine. Links are listed as links, not followed.
 #[tauri::command]
 #[specta::specta]
@@ -505,12 +553,15 @@ pub(crate) async fn local_list(path: String) -> Result<Listing, CommandError> {
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn transfer_existing_entries(
+    grants: State<'_, TransferGrants>,
     files: State<'_, Arc<Files>>,
     id: Option<u32>,
     folder: String,
     names: Vec<String>,
     fingerprint: bool,
+    plan: u32,
 ) -> Result<Vec<EntryView>, CommandError> {
+    let grants = grants.plan(plan)?;
     let folder = checked(&folder)?;
     if names.len() > 64 {
         return Err(invalid("Check at most 64 destination names at a time"));
@@ -522,6 +573,14 @@ pub(crate) async fn transfer_existing_entries(
             native_transfer_name(name, LocalOs::current()).map_err(invalid)?;
         }
     }
+    let held = if let Some(session) = id {
+        grants
+            .remote(&files, session, folder, TransferAccess::Write)
+            .await?;
+        None
+    } else {
+        Some(grants.folder(&files, folder)?.0)
+    };
     let sftp = id.map(|id| files.sftp(session(id))).transpose()?;
     let mut existing = Vec::new();
     let mut supported = None;
@@ -545,7 +604,14 @@ pub(crate) async fn transfer_existing_entries(
                     mode: metadata.mode.map(|mode| mode & 0o7777),
                 })
         } else {
-            match tokio::fs::symlink_metadata(Path::new(folder).join(&name)).await {
+            let path = held
+                .as_ref()
+                .ok_or_else(|| invalid("Missing local destination"))?
+                .child(&name);
+            match tokio::task::spawn_blocking(move || std::fs::symlink_metadata(path))
+                .await
+                .map_err(invalid)?
+            {
                 Ok(metadata) => Some(local_entry_view(name, &metadata)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => return Err(sftp_failed(error.into())),
@@ -559,7 +625,9 @@ pub(crate) async fn transfer_existing_entries(
                     let known = if let Some(session) = &sftp {
                         session.replacement_supported(folder).await
                     } else {
-                        let folder = PathBuf::from(folder);
+                        let folder = held
+                            .clone()
+                            .ok_or_else(|| invalid("Missing local destination"))?;
                         tokio::task::spawn_blocking(move || {
                             tauminus_pty::local_replacement_supported(&folder)
                         })
@@ -574,38 +642,49 @@ pub(crate) async fn transfer_existing_entries(
             };
             entry.can_replace = Some(replaceable);
             if fingerprint && replaceable {
-                let version = if let Some(sftp) = &sftp {
-                    FileVersion::remote(
-                        sftp.as_ref(),
-                        &tauminus_domain::remote_join(folder, &entry.name),
-                    )
-                    .await
-                    .ok()
-                    .flatten()
-                } else {
-                    let path = Path::new(folder).join(&entry.name);
-                    tokio::task::spawn_blocking(move || FileVersion::read_local(&path))
-                        .await
-                        .map_err(invalid)?
-                        .ok()
-                        .flatten()
-                };
-                if let Some(version) = version {
-                    entry.size = as_number(version.size);
-                    entry.modified = version.modified.map(as_number);
-                    entry.mode = version.mode;
-                    let mut digest = String::with_capacity(64);
-                    for byte in version.digest {
-                        use std::fmt::Write as _;
-                        let _ = write!(digest, "{byte:02x}");
-                    }
-                    entry.digest = Some(digest);
-                }
+                attach_fingerprint(&mut entry, folder, held.as_ref(), sftp.as_deref()).await?;
             }
             existing.push(entry);
         }
     }
     Ok(existing)
+}
+
+async fn attach_fingerprint(
+    entry: &mut EntryView,
+    folder: &str,
+    held: Option<&tauminus_app::ports::TransferLocalPath>,
+    sftp: Option<&dyn tauminus_app::ports::SftpPort>,
+) -> Result<(), CommandError> {
+    let version = if let Some(sftp) = sftp {
+        FileVersion::remote(sftp, &tauminus_domain::remote_join(folder, &entry.name))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        let path = held
+            .ok_or_else(|| invalid("Missing local destination"))?
+            .child(&entry.name);
+        tokio::task::spawn_blocking(move || {
+            FileVersion::read_local_with(&path, tauminus_pty::open_regular_transfer_file)
+        })
+        .await
+        .map_err(invalid)?
+        .ok()
+        .flatten()
+    };
+    if let Some(version) = version {
+        entry.size = as_number(version.size);
+        entry.modified = version.modified.map(as_number);
+        entry.mode = version.mode;
+        let mut digest = String::with_capacity(64);
+        for byte in version.digest {
+            use std::fmt::Write as _;
+            let _ = write!(digest, "{byte:02x}");
+        }
+        entry.digest = Some(digest);
+    }
+    Ok(())
 }
 
 /// Inspects only the selected local path without following its final symlink.
@@ -710,25 +789,25 @@ pub(crate) fn local_home(home: State<'_, Home>) -> Result<String, CommandError> 
 
 /// Copies a remote file into a local folder under its checked name.
 // Enqueuing starts a Tokio transfer worker. Dispatch this command on Tauri's runtime.
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri injects State by value into command handlers"
-)]
-pub(crate) fn transfer_download(
+pub(crate) async fn transfer_download(
+    grants: State<'_, TransferGrants>,
     files: State<'_, Arc<Files>>,
     id: u32,
     remote: String,
     into: String,
     overwrite: bool,
+    plan: u32,
 ) -> Result<u32, CommandError> {
-    let transfer = files.download(
-        session(id),
-        checked(&remote)?,
-        Path::new(checked(&into)?),
-        overwrite,
-    )?;
+    let grants = grants.plan(plan)?;
+    let remote = checked(&remote)?;
+    let into = checked(&into)?;
+    let destination = grants.folder(&files, into)?.0;
+    grants
+        .remote(&files, id, remote, TransferAccess::Read)
+        .await?;
+    let transfer = files.download_selected(session(id), remote, &destination, overwrite, None)?;
     u32::try_from(transfer)
         .map_err(|_| CommandError::new(ErrorCode::LimitReached, "too many transfers"))
 }
@@ -737,24 +816,28 @@ pub(crate) fn transfer_download(
 #[tauri::command]
 #[specta::specta]
 #[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri injects State by value into command handlers"
+    clippy::too_many_arguments,
+    reason = "Tauri injects transfer services separately from wire arguments"
 )]
-pub(crate) fn transfer_upload(
+pub(crate) async fn transfer_upload(
+    grants: State<'_, TransferGrants>,
     files: State<'_, Arc<Files>>,
     state: State<'_, UploadState>,
     id: u32,
     local: String,
     into: String,
     overwrite: bool,
+    plan: u32,
 ) -> Result<u32, CommandError> {
-    let transfer = files.upload(
-        session(id),
-        Path::new(checked(&local)?),
-        checked(&into)?,
-        overwrite,
-        state.0.clone(),
-    )?;
+    let grants = grants.plan(plan)?;
+    let local = checked(&local)?;
+    let into = checked(&into)?;
+    let source = grants.source(local)?.0;
+    grants
+        .remote(&files, id, into, TransferAccess::Write)
+        .await?;
+    let transfer =
+        files.upload_selected(session(id), &source, into, overwrite, state.0.clone(), None)?;
     u32::try_from(transfer)
         .map_err(|_| CommandError::new(ErrorCode::LimitReached, "too many transfers"))
 }
@@ -764,10 +847,11 @@ pub(crate) fn transfer_upload(
 #[tauri::command]
 #[specta::specta]
 #[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri injects State by value into command handlers"
+    clippy::too_many_arguments,
+    reason = "Tauri injects transfer services separately from wire arguments"
 )]
-pub(crate) fn transfer_copy(
+pub(crate) async fn transfer_copy(
+    grants: State<'_, TransferGrants>,
     files: State<'_, Arc<Files>>,
     state: State<'_, UploadState>,
     from: u32,
@@ -775,7 +859,17 @@ pub(crate) fn transfer_copy(
     to: u32,
     into: String,
     overwrite: bool,
+    plan: u32,
 ) -> Result<u32, CommandError> {
+    let grants = grants.plan(plan)?;
+    checked(&path)?;
+    checked(&into)?;
+    grants
+        .remote(&files, from, &path, TransferAccess::Read)
+        .await?;
+    grants
+        .remote(&files, to, &into, TransferAccess::Write)
+        .await?;
     let transfer = files.copy(
         session(from),
         checked(&path)?,
@@ -828,33 +922,53 @@ impl FileVersionSpec {
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 #[specta::specta]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri injects State by value"
-)]
-pub(crate) fn transfer_sftp_file(
+pub(crate) async fn transfer_sftp_file(
+    grants: State<'_, TransferGrants>,
     files: State<'_, Arc<Files>>,
     project_files: State<'_, Arc<ProjectFiles>>,
     state: State<'_, UploadState>,
     spec: SftpCopySpec,
+    plan: u32,
 ) -> Result<u32, CommandError> {
+    let grants = grants.plan(plan)?;
     let path = checked(&spec.path)?;
     let into = checked(&spec.into)?;
     let name = checked(&spec.name)?;
     let approval = spec.replace.map(FileVersionSpec::parse).transpose()?;
     let selected = Some((name, approval));
+    if let Some(from) = spec.from {
+        grants
+            .remote(&files, from, path, TransferAccess::Read)
+            .await?;
+    }
+    if let Some(to) = spec.to {
+        grants
+            .remote(&files, to, into, TransferAccess::Write)
+            .await?;
+    }
     let id = match (spec.from, spec.to) {
         (None, None) => {
-            return local::transfer_local_file(&files, &project_files, path, into, selected);
+            return local::transfer_local_file(
+                &files,
+                &project_files,
+                &grants,
+                path,
+                into,
+                selected,
+            );
         }
-        (Some(from), None) => {
-            files.download_as(session(from), path, Path::new(into), false, selected)?
-        }
-        (None, Some(to)) => files.upload_as(
+        (Some(from), None) => files.download_selected(
+            session(from),
+            path,
+            &grants.folder(&files, into)?.0,
+            false,
+            selected,
+        )?,
+        (None, Some(to)) => files.upload_selected(
             session(to),
-            Path::new(path),
+            &grants.source(path)?.0,
             into,
             false,
             state.0.clone(),
