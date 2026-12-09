@@ -90,7 +90,48 @@ class PendingAgents extends FakeAgents {
   }
 }
 
+async function checkOffscreenRowFocus(group: Element) {
+  const buttons = group.querySelectorAll<HTMLButtonElement>("li button[data-flyout-row]");
+  const last = buttons[buttons.length - 1]!;
+  const item = last.closest("li")!;
+  await expect.poll(() => last.checkVisibility({ contentVisibilityAuto: true })).toBe(false);
+  const height = item.getBoundingClientRect().height;
+  const name = last.getAttribute("aria-label");
+  expect(height).toBeGreaterThan(0);
+  last.focus();
+  await expect.poll(() => last.checkVisibility({ contentVisibilityAuto: true })).toBe(true);
+  expect(document.activeElement).toBe(last);
+  expect(Math.abs(item.getBoundingClientRect().height - height)).toBeLessThan(1);
+  expect(last.getAttribute("aria-label")).toBe(name);
+}
+
 describe("AgentsRegion", () => {
+  it("keeps offscreen session rows keyboard reachable without laying out their contents", async () => {
+    const { app, agents } = await setup();
+    agents.trackHooks(null);
+    const request = {
+      hostId: null,
+      cli: "codex",
+      projectId: null,
+      folder: null,
+      executable: null,
+    } as const;
+    const keys = await Promise.all(
+      Array.from({ length: 240 }, () => agents.start({ ...request, args: [] })),
+    );
+    keys.forEach((key, index) => {
+      if (index % 2 === 0) agents.report(key, { activity: "needsInput", inputKind: "permission" });
+    });
+    await show(app);
+    const rows = () =>
+      region().element().querySelectorAll<HTMLButtonElement>("li button[data-flyout-row]");
+    await expect.poll(() => rows().length).toBe(240);
+    const groups = region().element().querySelectorAll("ul");
+    expect(groups).toHaveLength(2);
+    await checkOffscreenRowFocus(groups[0]!);
+    await checkOffscreenRowFocus(groups[1]!);
+  });
+
   it("renders the non-empty groups in order and hides the empty ones", async () => {
     const { app, agents } = await setup();
     agents.trackHooks(null);

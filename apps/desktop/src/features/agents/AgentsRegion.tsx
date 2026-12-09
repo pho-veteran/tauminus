@@ -580,7 +580,13 @@ function AgentRow({
       </PhoneAgentRow>
     );
   return (
-    <li className="group relative flex items-center gap-2 px-3.5 py-1.5 hover:bg-hover">
+    <li
+      className="group relative flex items-center gap-2 px-3.5 py-1.5 hover:bg-hover"
+      style={{
+        contentVisibility: "auto",
+        containIntrinsicBlockSize: kind === null ? "auto 2lh" : "auto 3lh",
+      }}
+    >
       {content}
       <RowActions>
         <IconButton
