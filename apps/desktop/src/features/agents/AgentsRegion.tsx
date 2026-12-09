@@ -9,7 +9,16 @@
 // list comes from the store; the names around a row come from the hosts, the
 // projects and the inventory.
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import {
   AgentMark,
@@ -93,9 +102,8 @@ export function dragShare(y: number, height: number): number {
   return clampShare(((height - y) / height) * 100);
 }
 
-/** A short relative form of `changedMs` against `now`, or `""` without one. O(1). */
-function relativeTime(changedMs: number | null, now: number): string {
-  if (changedMs === null) return "";
+/** A short relative form of `changedMs` against `now`. O(1). */
+function relativeTime(changedMs: number, now: number): string {
   const seconds = Math.max(0, Math.round((now - changedMs) / 1000));
   if (seconds < 60) return "now";
   const minutes = Math.round(seconds / 60);
@@ -103,6 +111,24 @@ function relativeTime(changedMs: number | null, now: number): string {
   const hours = Math.round(minutes / 60);
   if (hours < 24) return `${hours}h`;
   return `${Math.round(hours / 24)}d`;
+}
+
+const AgentClock = createContext(0);
+
+/** Only the timestamps read this clock, so ticking skips tab and pane lookups. */
+function AgentTimes({ at, children }: { at: number; children: ReactNode }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const time = Math.max(now, at);
+  return <AgentClock value={time}>{children}</AgentClock>;
+}
+
+function TimeSince({ confirmedMs }: { confirmedMs: number }) {
+  const now = useContext(AgentClock);
+  return `, ${relativeTime(confirmedMs, now)}`;
 }
 
 type InventorySession = SessionInventoryView["sessions"][number];
@@ -360,7 +386,6 @@ export function useOpenRow(shell: Workbench, dismiss: () => void, dismissForAppr
 function AgentRow({
   row,
   labels,
-  now,
   shell,
   store,
   open,
@@ -370,7 +395,6 @@ function AgentRow({
 }: {
   row: ListedAgent;
   labels: Labels;
-  now: number;
   shell: Workbench;
   store: AgentsStore;
   open: (target: OpenRow) => void;
@@ -413,7 +437,6 @@ function AgentRow({
   const listed = labels.session(row);
   const project = labels.project(row, listed);
   const place = project === undefined ? host : `${project} on ${host}`;
-  const when = relativeTime(row.confirmedMs, now);
   const cli = cliName(row.cli);
   const kind = !row.cancelling && waitingForInput(row) ? inputKindText(row.inputKind) : null;
   const id = agentKeyId(row.key);
@@ -553,7 +576,7 @@ function AgentRow({
           ) : (
             <>
               {place}
-              {when && `, ${when}`}
+              {row.confirmedMs !== null && <TimeSince confirmedMs={row.confirmedMs} />}
             </>
           )}
         </span>
@@ -640,13 +663,6 @@ export function AgentsList({
     shell.inventory?.getSnapshot(),
   );
   const labels = labelsOf(hosts, projects, inventory);
-  // A live clock: the relative times advance once a minute, and never lag the last event.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  const at = Math.max(now, snapshot.at);
 
   if (snapshot.error !== undefined)
     return (
@@ -656,7 +672,7 @@ export function AgentsList({
   if (snapshot.groups.length === 0)
     return <p className="px-3.5 py-1.5 text-muted">No agent sessions</p>;
   return (
-    <>
+    <AgentTimes at={snapshot.at}>
       {snapshot.groups.map((group) => (
         <section
           key={group.id}
@@ -676,7 +692,6 @@ export function AgentsList({
                 key={agentKeyId(row.key)}
                 row={row}
                 labels={labels}
-                now={at}
                 shell={shell}
                 store={store}
                 open={open}
@@ -688,7 +703,7 @@ export function AgentsList({
           </ul>
         </section>
       ))}
-    </>
+    </AgentTimes>
   );
 }
 

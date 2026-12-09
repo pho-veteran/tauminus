@@ -345,7 +345,7 @@ describe("AgentsRegion", () => {
       .toContain("renamed");
   });
 
-  it("advances the relative time on a live clock", async () => {
+  it("advances relative time without looking up each row's tab again", async () => {
     const { app, agents } = await setup();
     agents.trackHooks(null);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
@@ -366,6 +366,10 @@ describe("AgentsRegion", () => {
         .toContain("now");
       await vi.advanceTimersByTimeAsync(60_000);
       await expect.poll(() => region().getByRole("listitem").element().textContent).toContain("1m");
+      const lookup = vi.spyOn(app.agentActivity, "plainAgentPane");
+      await vi.advanceTimersByTimeAsync(60_000);
+      await expect.poll(() => region().getByRole("listitem").element().textContent).toContain("2m");
+      expect(lookup).not.toHaveBeenCalled();
       agents.report(a, { activity: "working", confirmedMs: Date.now() });
       await expect
         .poll(() => region().getByRole("listitem").element().textContent)
