@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 Tauminus contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Linux desktop smoke for issue 226
+on:
+  push:
+    branches: ["verify/226-linux-216df0c5941d"]
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Linux packaged WebKitGTK and IPC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the product tree and isolated workflow
+        run: |
+          test "$(git rev-parse 'HEAD^^{tree}')" = "216df0c5941dcb72f6948dbada5afa58de9dca37"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/verify-226-linux.yml"
+          git show -s --format='%H %T %s' HEAD HEAD^
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Install the Linux desktop build and display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libudev-dev libayatana-appindicator3-dev librsvg2-dev xvfb dbus-x11
+      - name: Build the shipped frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @tauminus/desktop exec vite build
+      - name: Require each Wry receiver result
+        run: |
+          set -euo pipefail
+          cargo test --locked -p tauminus-desktop --test wry_protocol -- --test-threads=1 | tee "$RUNNER_TEMP/wry.log"
+          for check in native_method native_uri response_receipt uri_terminator utf16_uri; do
+            grep -Fx "test $check ... ok" "$RUNNER_TEMP/wry.log"
+          done
+      - name: Verify transfer receipts, checkpoint ordering and bounded IPC
+        run: |
+          set -euo pipefail
+          cargo test --locked -p tauminus-desktop --lib --features tauri/custom-protocol -- files::grants::tests:: files::tests::retiring_a_plan_discards_only_its_unsealed_private_directory files::tests::a_nonempty_readonly_folder_finishes_after_its_child_retries checkpoint_tests:: ipc_bounds:: preview::tests::main_webview_cannot_invoke_registered_commands_outside_its_capability --test-threads=1 | tee "$RUNNER_TEMP/ipc.log"
+          for check in files::grants::tests::enqueue_receipts_belong_to_one_plan_and_remain_bounded files::tests::retiring_a_plan_discards_only_its_unsealed_private_directory files::tests::a_nonempty_readonly_folder_finishes_after_its_child_retries recordings::checkpoint_tests::checkpoint_successor_waits_for_the_store_and_refuses_a_delayed_predecessor preview::tests::main_webview_cannot_invoke_registered_commands_outside_its_capability; do
+            grep -Fx "test $check ... ok" "$RUNNER_TEMP/ipc.log"
+          done
+      - name: Confirm merged transfer completion warning behavior
+        run: |
+          set -euo pipefail
+          cargo test --locked -p tauminus-app --lib -- retiring_an_unsealed_directory_cancels_its_running_child a_child_name_conflict_waits_while_its_sibling_completes_then_the_folder_publishes a_stop_after_download_publication_keeps_the_completed_row_and_warning --test-threads=1 | tee "$RUNNER_TEMP/completion.log"
+          grep -E '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/completion.log"
+      - name: Observe the packaged webview and its HTTP control
+        run: |
+          set -euo pipefail
+          for check in packaged_main_blocks_an_http_fetch packaged_main_completes_protocol_and_fallback_invokes; do
+            name="preview::native::main_csp::$check"
+            log="$RUNNER_TEMP/$check.log"
+            dbus-run-session -- cargo test --locked -p tauminus-desktop --lib --features tauri/custom-protocol "$name" -- --ignored --exact --test-threads=1 | tee "$log"
+            grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          done
+      - name: Run both TypeScript projects and the frontend unit suite
+        run: |
+          pnpm --filter @tauminus/desktop typecheck
+          pnpm --filter @tauminus/desktop exec vitest run --project unit --maxWorkers 1
