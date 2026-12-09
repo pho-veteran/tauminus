@@ -3,6 +3,12 @@
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 
+declare global {
+  interface Window {
+    tauminusBenchWriting?: (id: number, data: string) => void;
+  }
+}
+
 import {
   type AgentKeyView,
   type AgentStartView,
@@ -44,6 +50,17 @@ export type {
   TabWindowView,
   TopologyView,
 };
+
+/** Writes captured spans after the scenario, outside the measured interval. */
+export async function reportBenchmarkPaneWork(id: number, sequence: number, records: unknown[]) {
+  await invoke(
+    "session_acknowledge",
+    { id, bytes: 0, sequence, records },
+    {
+      headers: { "x-tauminus-bench-pane-work": "1" },
+    },
+  );
+}
 
 /** Marks the quiet benchmark channel at native dispatch, outside the measured scenario. */
 export async function calibrateBenchmarkEcho(id: number, channel: number, sequence: number) {
@@ -546,7 +563,10 @@ export const tauriSessions: SessionClient = {
     return {
       ...session,
       ...(benchmarkChannel === undefined ? {} : { benchmarkChannel }),
-      write: (data) => done(commands.sessionWrite(id, data)),
+      write: (data) => {
+        if (import.meta.env.VITE_TAUMINUS_BENCH === "1") window.tauminusBenchWriting?.(id, data);
+        return done(commands.sessionWrite(id, data));
+      },
       answerQuestion: (key, revision, hotkey) =>
         done(commands.agentAnswer(key, id, revision, hotkey)),
       writeAutomatic: (data, confirmed, guards) =>

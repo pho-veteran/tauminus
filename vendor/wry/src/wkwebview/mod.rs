@@ -867,9 +867,12 @@ impl InnerWebView {
           #[cfg(not(feature = "tracing"))]
           let handler: Option<block2::RcBlock<dyn Fn(*mut AnyObject, *mut NSError)>> = None;
 
-          self
-            .webview
-            .evaluateJavaScript_completionHandler(&NSString::from_str(js), handler.as_deref());
+          let script = NSString::from_str(js);
+          #[cfg(feature = "bench-terminal-ownership")]
+          let quiet_eval = crate::bench_terminal_ownership::begin(js);
+          self.webview.evaluateJavaScript_completionHandler(&script, handler.as_deref());
+          #[cfg(feature = "bench-terminal-ownership")]
+          crate::bench_terminal_ownership::end(quiet_eval);
         }
       }
     }

@@ -20,6 +20,14 @@ pub(crate) fn configure<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     if std::env::var_os("TAUMINUS_BENCH_OUT").is_none() {
         return builder;
     }
+    let builder = if std::env::var_os("TAUMINUS_BENCH_PANE_OWNERSHIP").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+    {
+        wry::bench_terminal_ownership::enable(tauminus_pty::bench_probe::elapsed_ms);
+        builder.append_invoke_initialization_script("window.tauminusBenchPaneOwnership = true;")
+    } else {
+        builder
+    };
     let trace = Arc::new(Trace {
         channel: AtomicU64::new(u64::MAX),
         quiet_session: AtomicU64::new(u64::MAX),
@@ -42,7 +50,8 @@ pub(crate) fn calibrate<R: Runtime>(message: &InvokeMessage<R>) {
     let command = message.command();
     if command != "session_write"
         && (command != "session_acknowledge"
-            || !message.headers().contains_key("x-tauminus-bench-output"))
+            || !(message.headers().contains_key("x-tauminus-bench-output")
+                || message.headers().contains_key("x-tauminus-bench-pane-work")))
     {
         return;
     }
@@ -60,6 +69,18 @@ pub(crate) fn calibrate<R: Runtime>(message: &InvokeMessage<R>) {
         return;
     };
 
+    if command == "session_acknowledge"
+        && message.headers().contains_key("x-tauminus-bench-pane-work")
+    {
+        if id == trace.quiet_session.load(Ordering::Relaxed)
+            && let Some(sequence) = payload.get("sequence").and_then(serde_json::Value::as_u64)
+            && let Some(records) = payload.get("records")
+            && records.as_array().is_some_and(|p| p.len() <= 6)
+        {
+            tracing::debug!(sequence, records = %records, "bench pane ownership");
+        }
+        return;
+    }
     if command == "session_write" {
         if id == trace.quiet_session.load(Ordering::Relaxed)
             && let Some(key @ ("X" | "Y")) = payload.get("data").and_then(serde_json::Value::as_str)
@@ -87,4 +108,14 @@ pub(crate) fn calibrate<R: Runtime>(message: &InvokeMessage<R>) {
     trace.input_index.store(0, Ordering::Relaxed);
     let native_ms = tauminus_pty::bench_probe::elapsed_ms();
     tracing::debug!(channel, sequence, native_ms, "bench echo calibration");
+    wry::bench_terminal_ownership::select(channel);
+    for mark in wry::bench_terminal_ownership::take() {
+        tracing::debug!(
+            channel = mark.channel,
+            index = mark.index,
+            before_ms = mark.before,
+            after_ms = mark.after,
+            "bench quiet WK evaluate"
+        );
+    }
 }

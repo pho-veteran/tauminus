@@ -29,7 +29,8 @@ import { Spinner } from "@/design/Button.tsx";
 import type { Workbench } from "@/app/workbench.ts";
 import type { TerminalController } from "@/features/terminal/controller.ts";
 import { paneIds } from "@/features/workspace/layout.ts";
-import { calibrateBenchmarkEcho } from "@/ipc/sessions.ts";
+import { calibrateBenchmarkEcho, reportBenchmarkPaneWork } from "@/ipc/sessions.ts";
+import { recordPanes, type Work } from "./pane-ownership.ts";
 
 import { FrameCounter, type Summary, summarizeProbes, toHex } from "./stats.ts";
 import "./spinner.css";
@@ -67,6 +68,7 @@ interface ProbeTimeoutDebug {
 }
 
 interface ProbeTiming {
+  paneWork?: Work;
   key: string;
   ambiguous: boolean;
   inputAt: number;
@@ -81,6 +83,7 @@ interface ProbeTiming {
 }
 
 const epoch = () => performance.timeOrigin + performance.now();
+let ownership: ReturnType<typeof recordPanes>;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The last `rows` lines of a pane, newest last. */
@@ -232,6 +235,7 @@ export async function probe(
     };
     const finish = (painted: boolean) => {
       const finished = performance.now();
+      const paneWork = ownership?.finish();
       pane.benchmarkOutput = undefined;
       rendered.dispose();
       clearTimeout(timer);
@@ -260,6 +264,7 @@ export async function probe(
         finishedAt: performance.timeOrigin + finished,
         rendered: painted,
         latencyMs: finished - started,
+        ...(paneWork && { paneWork }),
         ...(timeoutDebug && { timeoutDebug }),
       });
     };
@@ -279,6 +284,7 @@ export async function probe(
     // A missed echo still counts against the latency budget.
     const timer = setTimeout(() => finish(false), 2000);
     const started = performance.now();
+    ownership?.begin(started);
     terminal.input(key);
   });
 }
@@ -322,6 +328,7 @@ export async function scenario(
   // interval for the ordinary frame budget and use delivery time for wall-clock boundaries.
   const tick = (displayAt: number) => {
     const deliveredAt = performance.now();
+    ownership?.frame(displayAt, deliveredAt);
     counter.tick(captureCoverage ? deliveredAt : displayAt);
     return deliveredAt;
   };
@@ -347,6 +354,7 @@ export async function scenario(
   let pendingFrame = requestAnimationFrame(frame);
   const startedAt = performance.timeOrigin + firstFrame;
   const probes: (ProbeTiming & { index: number })[] = [];
+  const work: Work[] = [];
   let completed = false;
   let end: number;
   const stop = () => {
@@ -377,8 +385,12 @@ export async function scenario(
           `${name}: ${probes.length} probes, ${counter.frames} frames, last line ${JSON.stringify(last)}`,
         );
       }
-      // oxlint-disable-next-line no-await-in-loop -- one probe at a time, 250 ms apart
-      if (quiet) probes.push({ index: probes.length, ...(await probe(quiet)) });
+      if (quiet) {
+        // oxlint-disable-next-line no-await-in-loop -- one input at a time
+        const { paneWork, ...timing } = await probe(quiet);
+        if (paneWork) work[probes.length] = paneWork;
+        probes.push({ index: probes.length, ...timing });
+      }
       if (typeof done === "function" && done()) complete();
       if (completed) break;
       // oxlint-disable-next-line no-await-in-loop -- paces the probes
@@ -399,6 +411,7 @@ export async function scenario(
   const firstTimeout = probes.find((p) => !p.rendered);
   const endedAt = performance.timeOrigin + end;
   if (quiet && probes.length) {
+    const slowest = probes.toSorted((a, b) => b.latencyMs - a.latencyMs).slice(0, 5);
     const timing = {
       clockStart,
       clockEnd: await calibrate(quiet),
@@ -408,8 +421,20 @@ export async function scenario(
       p99Probe,
       lastProbe,
       ...(firstTimeout && { firstTimeout }),
-      slowest: probes.toSorted((a, b) => b.latencyMs - a.latencyMs).slice(0, 5),
+      slowest,
     };
+    if (clockStart && quiet.sessionId !== undefined && work.length) {
+      const indexes = new Set(slowest.map((p) => p.index));
+      if (p99Probe) indexes.add(p99Probe.index);
+      await reportBenchmarkPaneWork(
+        quiet.sessionId,
+        clockStart.sequence,
+        [...indexes].map((index) => {
+          const { spans, dropped, queued } = work[index]!;
+          return { index, spans, dropped, queued };
+        }),
+      );
+    }
     note(quiet, `${name} timing: ${JSON.stringify(timing)}`);
   }
   return {
@@ -688,6 +713,7 @@ async function measure(
   }
 
   const results: ScenarioResult[] = [];
+  ownership = recordPanes(panes);
   const renderersAtStart = panes.map((pane) => pane.rendererKind);
   // The display's own pace with nothing to parse: the baseline the other
   // scenarios' frame counts are read against. A virtual display may not
@@ -789,6 +815,8 @@ async function measure(
     await sleep(30_000);
   }
 
+  ownership?.dispose();
+  ownership = undefined;
   await finishBenchmark(shell, panes, {
     firstOutputAt,
     idleUntil,
