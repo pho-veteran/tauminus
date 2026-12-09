@@ -168,7 +168,7 @@ patchedDependencies:
   '@codemirror/lang-javascript@6.2.5': cda24c22b22f8c66d0fc05e573ee21ae13c682f0fd46396e46057505992b4230
   '@codemirror/lang-markdown@6.5.3': 843ed43679a4519211f35a5b35f3c8ebf763a30ff0b6f03890dae7c5439bfec2
   '@xterm/addon-webgl@0.19.0': f3fef18c2e102fce811fb5b669e9d29badbb73a908f691017d20ddae210d47e4
-  '@xterm/xterm@6.0.0': 60c3da8db0c9d3b90fd521ad84070ac58b483725456b5d6c3d27fb9431bea316
+  '@xterm/xterm@6.0.0': 3fa599880e26f036a2c9475fbd0d635381ee769d2b5a25e02f4ed32d5e723570
   marked@17.0.4: 517655fbe41bd9bd0b9ca26dc23c441256343cfe53852a58c5d1b67c23b5032d
 
 importers:
@@ -270,7 +270,7 @@ importers:
         version: 6.0.0
       '@xterm/xterm':
         specifier: 6.0.0
-        version: 6.0.0(patch_hash=60c3da8db0c9d3b90fd521ad84070ac58b483725456b5d6c3d27fb9431bea316)
+        version: 6.0.0(patch_hash=3fa599880e26f036a2c9475fbd0d635381ee769d2b5a25e02f4ed32d5e723570)
       marked:
         specifier: 17.0.4
         version: 17.0.4(patch_hash=517655fbe41bd9bd0b9ca26dc23c441256343cfe53852a58c5d1b67c23b5032d)
@@ -3109,7 +3109,7 @@ snapshots:
 
   '@xterm/headless@6.0.0': {}
 
-  '@xterm/xterm@6.0.0(patch_hash=60c3da8db0c9d3b90fd521ad84070ac58b483725456b5d6c3d27fb9431bea316)': {}
+  '@xterm/xterm@6.0.0(patch_hash=3fa599880e26f036a2c9475fbd0d635381ee769d2b5a25e02f4ed32d5e723570)': {}
 
   acorn-jsx@5.3.2(acorn@8.19.0):
     dependencies:

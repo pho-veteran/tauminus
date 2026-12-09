@@ -31,6 +31,11 @@ it("keeps rendered rows on an empty selection refresh and clears a real selectio
     terminal.clearSelection();
     await nextFrame();
     expect(host.querySelector(".xterm-selection > div")).toBeNull();
+    terminal.resize(17, 3);
+    await nextFrame();
+    terminal.clearSelection();
+    await nextFrame();
+    expect(host.querySelector(".xterm-selection > div")).toBeNull();
     await new Promise<void>((resolve) => terminal.write("\r\nfour", resolve));
     await nextFrame();
     expect(firstRow.textContent).toContain("two");
