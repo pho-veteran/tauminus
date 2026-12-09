@@ -45,8 +45,42 @@ export type {
   TopologyView,
 };
 
+type BenchmarkEnvelope = { index: number; message?: ArrayBuffer };
+type BoundaryWindow = {
+  __TAUMINUS_BENCH_UI_BOUNDARIES__?: boolean;
+  __TAURI_INTERNALS__?: { callbacks: Map<number, (data: BenchmarkEnvelope) => void> };
+};
+const callbackStarts = new WeakMap<ArrayBufferLike, number>();
+let observedChannel: number | undefined;
+let observedSession: number | undefined;
+let lastWrite: { key: string; at: number } | undefined;
+
+function observeQuietCallback(id: number, channel: number) {
+  const nativeWindow = globalThis as unknown as BoundaryWindow;
+  if (!nativeWindow.__TAUMINUS_BENCH_UI_BOUNDARIES__ || observedChannel === channel) return;
+  const registry = nativeWindow.__TAURI_INTERNALS__?.callbacks;
+  const original = registry?.get(channel);
+  if (!registry || !original) throw new Error("Quiet native callback is unavailable");
+  registry.set(channel, (envelope) => {
+    const enteredAt = performance.timeOrigin + performance.now();
+    if (envelope.message instanceof ArrayBuffer) callbackStarts.set(envelope.message, enteredAt);
+    original(envelope);
+  });
+  observedSession = id;
+  observedChannel = channel;
+}
+
+export function benchmarkCallbackAt(data: Uint8Array): number | null {
+  return callbackStarts.get(data.buffer) ?? null;
+}
+
+export function benchmarkWriteAt(key: string, started: number): number | null {
+  return lastWrite?.key === key && lastWrite.at >= started ? lastWrite.at : null;
+}
+
 /** Marks the quiet benchmark channel at native dispatch, outside the measured scenario. */
 export async function calibrateBenchmarkEcho(id: number, channel: number, sequence: number) {
+  observeQuietCallback(id, channel);
   const before = performance.timeOrigin + performance.now();
   try {
     await invoke(
@@ -546,7 +580,12 @@ export const tauriSessions: SessionClient = {
     return {
       ...session,
       ...(benchmarkChannel === undefined ? {} : { benchmarkChannel }),
-      write: (data) => done(commands.sessionWrite(id, data)),
+      write: (data) => {
+        if (id === observedSession && (data === "X" || data === "Y")) {
+          lastWrite = { key: data, at: performance.timeOrigin + performance.now() };
+        }
+        return done(commands.sessionWrite(id, data));
+      },
       answerQuestion: (key, revision, hotkey) =>
         done(commands.agentAnswer(key, id, revision, hotkey)),
       writeAutomatic: (data, confirmed, guards) =>

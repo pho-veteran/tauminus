@@ -246,9 +246,10 @@ impl OutputSink for ChannelSink {
     fn send_output(&self, batch: Vec<u8>) -> Result<(), SinkClosed> {
         #[cfg(feature = "bench-terminal-trace")]
         let len = batch.len();
-        self.output
-            .send(OutputChunk(batch))
-            .map_err(|_| SinkClosed)?;
+        let sent = self.output.send(OutputChunk(batch));
+        #[cfg(feature = "bench-terminal-trace")]
+        crate::bench_echo::after_echo_send();
+        sent.map_err(|_| SinkClosed)?;
         #[cfg(feature = "bench-terminal-trace")]
         crate::bench_echo::sent(len);
         Ok(())

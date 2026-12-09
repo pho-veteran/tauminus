@@ -29,7 +29,7 @@ import { Spinner } from "@/design/Button.tsx";
 import type { Workbench } from "@/app/workbench.ts";
 import type { TerminalController } from "@/features/terminal/controller.ts";
 import { paneIds } from "@/features/workspace/layout.ts";
-import { calibrateBenchmarkEcho } from "@/ipc/sessions.ts";
+import { benchmarkCallbackAt, benchmarkWriteAt, calibrateBenchmarkEcho } from "@/ipc/sessions.ts";
 
 import { FrameCounter, type Summary, summarizeProbes, toHex } from "./stats.ts";
 import "./spinner.css";
@@ -58,6 +58,8 @@ interface ProbeTiming {
   key: string;
   ambiguous: boolean;
   inputAt: number;
+  invokeAt: number | null;
+  callbackAt: number | null;
   firstOutputAt: number | null;
   echoOutputAt: number | null;
   echoMessageIndex: number | null;
@@ -152,17 +154,28 @@ export async function probe(
     // split it into subarrays, preserving that buffer through the write callback.
     const arrivals = new WeakMap<
       ArrayBufferLike,
-      { outputAt: number; messageIndex: number | null }
+      { outputAt: number; callbackAt: number | null; messageIndex: number | null }
     >();
     let firstOutputAt: number | null = null;
     let hadKey = matchingCell();
-    let cellEcho: { outputAt: number; messageIndex: number | null; parsedAt: number } | undefined;
+    let cellEcho:
+      | {
+          outputAt: number;
+          callbackAt: number | null;
+          messageIndex: number | null;
+          parsedAt: number;
+        }
+      | undefined;
     let matchedEcho: typeof cellEcho;
     pane.benchmarkOutput = {
       received(data, messageIndex) {
         const outputAt = epoch();
         firstOutputAt ??= outputAt;
-        arrivals.set(data.buffer, { outputAt, messageIndex: messageIndex ?? null });
+        arrivals.set(data.buffer, {
+          outputAt,
+          callbackAt: benchmarkCallbackAt(data),
+          messageIndex: messageIndex ?? null,
+        });
       },
       parsed(chunk) {
         const hasKey = matchingCell();
@@ -190,6 +203,8 @@ export async function probe(
         key,
         ambiguous,
         inputAt: performance.timeOrigin + started,
+        invokeAt: benchmarkWriteAt(key, performance.timeOrigin + started),
+        callbackAt: matchedEcho?.callbackAt ?? null,
         firstOutputAt,
         echoOutputAt: matchedEcho?.outputAt ?? null,
         echoMessageIndex: matchedEcho?.messageIndex ?? null,
