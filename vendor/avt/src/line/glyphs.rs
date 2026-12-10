@@ -14,12 +14,18 @@ struct Template {
     glyph_bits: u32,
 }
 
+enum StyleIndex {
+    // In alternate-style rows (including either phase of a wide head/tail
+    // pair), the column determines both the template and the bit offset.
+    Alternating,
+    Explicit { bits: u32, offsets: Box<[usize]> },
+}
+
 pub(super) struct GlyphSpan {
     templates: Box<[Template]>,
-    offsets: Box<[usize]>,
     words: Box<[u32]>,
     len: usize,
-    template_bits: u32,
+    index: StyleIndex,
 }
 
 impl GlyphSpan {
@@ -46,10 +52,19 @@ impl GlyphSpan {
             *count += 1;
             styles.push(index);
         }
-        let template_bits = u32::BITS
-            - u32::try_from(ranges.len().checked_sub(1)?)
-                .ok()?
-                .leading_zeros();
+        let alternating = ranges.len() == 2
+            && styles
+                .iter()
+                .enumerate()
+                .all(|(i, &style)| usize::from(style) == i % 2);
+        let template_bits = if alternating {
+            0
+        } else {
+            u32::BITS
+                - u32::try_from(ranges.len().checked_sub(1)?)
+                    .ok()?
+                    .leading_zeros()
+        };
         let mut total = cells.len().checked_mul(template_bits as usize)?;
         let mut templates = Vec::with_capacity(ranges.len());
         for (style, low, high, count) in ranges {
@@ -62,7 +77,11 @@ impl GlyphSpan {
         }
         // The sentinel permits one word-crossing read or write at the end.
         let words = total.div_ceil(32) + 1;
-        let blocks = cells.len().div_ceil(BLOCK);
+        let blocks = if alternating {
+            0
+        } else {
+            cells.len().div_ceil(BLOCK)
+        };
         let bytes = size_of::<Self>()
             + words * size_of::<u32>()
             + blocks * size_of::<usize>()
@@ -74,7 +93,7 @@ impl GlyphSpan {
         let mut offsets = Vec::with_capacity(blocks);
         let mut pos = 0;
         for (i, (&cell, index)) in cells.iter().zip(styles).enumerate() {
-            if i % BLOCK == 0 {
+            if !alternating && i.is_multiple_of(BLOCK) {
                 offsets.push(pos);
             }
             let template = &templates[usize::from(index)];
@@ -84,10 +103,16 @@ impl GlyphSpan {
         }
         Some(Self {
             templates: templates.into_boxed_slice(),
-            offsets: offsets.into_boxed_slice(),
             words: words.into_boxed_slice(),
             len: cells.len(),
-            template_bits,
+            index: if alternating {
+                StyleIndex::Alternating
+            } else {
+                StyleIndex::Explicit {
+                    bits: template_bits,
+                    offsets: offsets.into_boxed_slice(),
+                }
+            },
         })
     }
 
@@ -98,32 +123,48 @@ impl GlyphSpan {
     pub(super) fn bytes(&self) -> usize {
         size_of::<Self>()
             + size_of_val(&*self.templates)
-            + size_of_val(&*self.offsets)
             + size_of_val(&*self.words)
+            + match &self.index {
+                StyleIndex::Alternating => 0,
+                StyleIndex::Explicit { offsets, .. } => size_of_val(&**offsets),
+            }
     }
 
     pub(super) fn get(&self, index: usize) -> Option<Cell> {
         if index >= self.len {
             return None;
         }
-        let mut pos = self.offsets[index / BLOCK];
-        for _ in 0..index % BLOCK {
-            let template =
-                &self.templates[take(&self.words, &mut pos, self.template_bits) as usize];
-            pos += template.glyph_bits as usize;
-        }
-        Some(self.next(&mut pos))
+        let mut pos = match &self.index {
+            StyleIndex::Alternating => {
+                let first = self.templates[0].glyph_bits as usize;
+                let pair = first + self.templates[1].glyph_bits as usize;
+                (index / 2) * pair + (index % 2) * first
+            }
+            StyleIndex::Explicit { bits, offsets } => {
+                let mut pos = offsets[index / BLOCK];
+                for _ in 0..index % BLOCK {
+                    let style = take(&self.words, &mut pos, *bits) as usize;
+                    pos += self.templates[style].glyph_bits as usize;
+                }
+                pos
+            }
+        };
+        Some(self.next(index, &mut pos))
     }
 
     pub(super) fn restore(&self, target: &mut [Cell]) {
         let mut pos = 0;
-        for cell in &mut target[..self.len] {
-            *cell = self.next(&mut pos);
+        for (index, cell) in target[..self.len].iter_mut().enumerate() {
+            *cell = self.next(index, &mut pos);
         }
     }
 
-    fn next(&self, pos: &mut usize) -> Cell {
-        let template = &self.templates[take(&self.words, pos, self.template_bits) as usize];
+    fn next(&self, index: usize, pos: &mut usize) -> Cell {
+        let style = match self.index {
+            StyleIndex::Alternating => index % 2,
+            StyleIndex::Explicit { bits, .. } => take(&self.words, pos, bits) as usize,
+        };
+        let template = &self.templates[style];
         let scalar = u32::from(template.cell.glyph()) + take(&self.words, pos, template.glyph_bits);
         template
             .cell
