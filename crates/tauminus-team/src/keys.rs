@@ -91,6 +91,20 @@ impl DeviceCard {
         out
     }
 
+    /// Verify the device owner bound this TLS leaf to this Hub and team vault.
+    pub fn verify_viewer_certificate(
+        &self,
+        audience: &str,
+        vault: VaultId,
+        certificate_hash: &[u8; 32],
+        signature: &[u8; 64],
+    ) -> Result<(), TeamError> {
+        self.verify(
+            &viewer_certificate(audience, vault, certificate_hash),
+            signature,
+        )
+    }
+
     pub(crate) fn verify(&self, message: &[u8], signature: &[u8; 64]) -> Result<(), TeamError> {
         let key = VerifyingKey::from_bytes(&self.sign).map_err(|_| TeamError::BadSignature)?;
         key.verify_strict(message, &Signature::from_bytes(signature))
@@ -141,6 +155,16 @@ impl DeviceKeys {
         self.card.id()
     }
 
+    /// Bind this device's independently provisioned TLS identity to its enrollment.
+    pub fn bind_viewer_certificate(
+        &self,
+        audience: &str,
+        vault: VaultId,
+        certificate_hash: &[u8; 32],
+    ) -> [u8; 64] {
+        self.sign(&viewer_certificate(audience, vault, certificate_hash))
+    }
+
     pub(crate) fn sign(&self, message: &[u8]) -> [u8; 64] {
         self.sign.sign(message).to_bytes()
     }
@@ -149,3 +173,15 @@ impl DeviceKeys {
         &self.seal
     }
 }
+
+fn viewer_certificate(audience: &str, vault: VaultId, certificate_hash: &[u8; 32]) -> Vec<u8> {
+    let mut message = Encoder::new(b"tauminus-team/viewer-certificate/1");
+    message
+        .bytes(audience.as_bytes())
+        .fixed(&vault.0)
+        .fixed(certificate_hash);
+    message.finish()
+}
+
+#[cfg(test)]
+mod tests;

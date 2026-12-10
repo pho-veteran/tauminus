@@ -62,10 +62,10 @@ fn framed(entries: &[Entry]) -> Result<Vec<u8>, Error> {
     Ok(history)
 }
 
-const LOCK: &str =
+pub(super) const LOCK: &str =
     "SELECT first_hash, sequence, head_hash FROM tauminus_hub.vaults WHERE id=$1 FOR UPDATE";
 
-fn checkpoint(row: &postgres::Row) -> Result<Invite, Error> {
+pub(super) fn checkpoint(row: &postgres::Row) -> Result<Invite, Error> {
     let hash = |i| -> Result<Hash, Error> {
         let bytes: &[u8] = row.try_get(i)?;
         bytes
@@ -145,7 +145,7 @@ pub(super) fn membership(pin: &Invite, entries: &[Entry]) -> Result<(), Error> {
     Ok(())
 }
 
-fn current(
+pub(super) fn current(
     db: &mut Client,
     vault: VaultId,
     expected: Option<(u64, Hash)>,

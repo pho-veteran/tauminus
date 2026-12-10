@@ -55,6 +55,7 @@ mod telnet;
 mod triggers;
 mod update;
 mod vault;
+mod viewer_share;
 mod workspaces;
 mod zmodem;
 
@@ -103,6 +104,13 @@ macro_rules! registered_commands {
             runtime_install::runtime_install_cancel,
             runtime_install::runtime_install_dismiss,
             runtime_install::runtime_install_recheck,
+            viewer_share::viewer_share_status,
+            viewer_share::viewer_share_sign_in,
+            viewer_share::viewer_share_poll_sign_in,
+            viewer_share::viewer_share_issue,
+            viewer_share::viewer_share_withdraw,
+            viewer_share::viewer_share_join,
+            viewer_share::viewer_share_leave,
             commands::session_write,
             fill::session_fill_offer,
             fill::session_fill_password,
@@ -1270,6 +1278,7 @@ pub(crate) fn install<R: tauri::Runtime>(app: &tauri::App<R>, paths: Paths) {
         manage_connections(app, &config_dir, &local_data_dir, home.clone(), &sessions);
     let recording_sessions = Arc::clone(&sessions);
     app.manage(Arc::clone(&sessions));
+    app.manage(viewer_share::install(&config_dir, Arc::clone(&sessions)));
 
     manage_hosts(app, &config_dir);
     manage_libraries(app, &config_dir);

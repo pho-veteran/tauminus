@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 Tauminus contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Viewer invitation verification
+on:
+  push:
+    branches: ["verify/692-viewer-*"]
+permissions:
+  contents: read
+concurrency:
+  group: viewer-692-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install WebKit, PostgreSQL and disposable displays
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libudev-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libclang-dev zlib1g-dev xvfb xauth xclip dbus-daemon postgresql webkit2gtk-driver
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: viewer-invitation-linux
+          cache-on-failure: true
+      - name: Hub service and PostgreSQL membership boundaries
+        run: |
+          cargo test --locked -p tauminus-team -p tauminus-hub --lib
+          bash ci/hub-postgres.sh
+      - name: Build the production frontend
+        working-directory: apps/desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec vite build
+      - name: Generate bindings from the current Rust commands
+        run: cargo xtask bindings
+      - name: Check native adapters and workspace dependency direction
+        run: |
+          cargo xtask deps
+          cargo clippy --locked -p tauminus-hub -p tauminus-desktop -p tauminus-team --all-targets -- -D warnings
+      - name: Two signed-in desktop profiles on the original shell
+        if: contains(github.ref_name, 'integrated')
+        run: |
+          cargo build --locked -p tauminus-desktop --features tauri/custom-protocol
+          export TAUMINUS_VIEWER_TEST_DESKTOP="$PWD/target/debug/tauminus-desktop"
+          export TAUMINUS_VIEWER_TEST_RECEIPT="$RUNNER_TEMP/viewer-journey.json"
+          xvfb-run -a -s '-screen 0 1440x1000x24' dbus-run-session -- bash ci/hub-postgres.sh
+          test -s "$TAUMINUS_VIEWER_TEST_RECEIPT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: viewer-evidence
+          path: |
+            apps/desktop/src/ipc/bindings.ts
+            ${{ runner.temp }}/viewer-journey.json
+          if-no-files-found: ignore

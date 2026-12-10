@@ -79,6 +79,8 @@ tauminus-telnet.workspace = true
 tauminus-mosh.workspace = true
 tauminus-forge.workspace = true
 tauminus-runtime.workspace = true
+# Native viewer client. Tokens and device private keys stay outside the webview.
+tauminus-hub = { path = "../../../crates/tauminus-hub" }
 # unstable: `Window::add_child`, the child webview the preview is (ADR 0046).
 # tray-icon: the OS system tray for Close-to-tray and Show/Quit (spec 10-R11).
 tauri = { workspace = true, features = ["specta", "tray-icon", "unstable"] }

@@ -38,6 +38,7 @@ export function tabActions(
   onRename: () => void,
   agent = paneAgent(shell, tab.focused, "last-known"),
   unavailable = tabCancelReason(shell, tab, agent),
+  sharing?: { invite?: () => void; join?: () => void },
 ): MenuEntry[] {
   const currentAgent = () => {
     const current = shell.workspace.getSnapshot().tabs.find((item) => item.id === tab.id);
@@ -72,7 +73,12 @@ export function tabActions(
         ? { run: showFirst(() => shell.commands.run("pane.close")) }
         : { reason: ONE_PANE_CLOSE }),
     },
-    { label: "Share session…", icon: <Share />, reason: NO_RELAY },
+    {
+      label: "Share session…",
+      icon: <Share />,
+      ...(sharing?.invite ? { run: sharing.invite } : { reason: NO_RELAY }),
+    },
+    ...(sharing?.join ? [{ label: "Join shared session…", run: sharing.join }] : []),
     ...(shell.recordings && tab.kind !== "diff" && tab.kind !== "preview"
       ? [
           {

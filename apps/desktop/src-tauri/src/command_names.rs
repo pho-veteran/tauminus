@@ -7,6 +7,13 @@
 /// Every IPC command the app exposes.
 const COMMANDS: &[&str] = &[
     "session_open",
+    "viewer_share_status",
+    "viewer_share_sign_in",
+    "viewer_share_poll_sign_in",
+    "viewer_share_issue",
+    "viewer_share_withdraw",
+    "viewer_share_join",
+    "viewer_share_leave",
     "local_shells",
     "device_view_list",
     "device_view_capture",

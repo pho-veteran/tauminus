@@ -6,6 +6,13 @@
   "platforms": ["linux", "macOS", "windows"],
   "permissions": [
     "allow-session-open",
+    "allow-viewer-share-status",
+    "allow-viewer-share-sign-in",
+    "allow-viewer-share-poll-sign-in",
+    "allow-viewer-share-issue",
+    "allow-viewer-share-withdraw",
+    "allow-viewer-share-join",
+    "allow-viewer-share-leave",
     "allow-local-shells",
     "allow-device-view-list",
     "allow-device-view-capture",

@@ -581,3 +581,6 @@ fn grant_then_revoke_changes_the_receivers_actual_write_authority() {
 
 #[path = "postgres_receiver/slack.rs"]
 mod slack;
+
+#[path = "postgres_receiver/viewers.rs"]
+mod viewers;

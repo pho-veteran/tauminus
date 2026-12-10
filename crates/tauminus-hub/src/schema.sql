@@ -48,4 +48,22 @@ CREATE TABLE IF NOT EXISTS tauminus_hub.slack_supervised_requests (
     accepted_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (team_id, app_id, event_id)
 );
+-- One viewer invitation binds two enrolled devices to an original host instance.
+-- The URL locator, opaque instance and lease handles do not authorize a request.
+CREATE TABLE IF NOT EXISTS tauminus_hub.viewer_invitations (
+    id bytea PRIMARY KEY CHECK (octet_length(id) = 32),
+    vault bytea NOT NULL REFERENCES tauminus_hub.vaults(id),
+    owner_device bytea NOT NULL CHECK (octet_length(owner_device) = 16),
+    owner_cert bytea NOT NULL CHECK (octet_length(owner_cert) = 32),
+    viewer_device bytea NOT NULL CHECK (octet_length(viewer_device) = 16),
+    instance bytea NOT NULL CHECK (octet_length(instance) = 16),
+    session_id bytea NOT NULL CHECK (octet_length(session_id) = 8),
+    expires_at bigint NOT NULL,
+    viewer_cert bytea CHECK (octet_length(viewer_cert) BETWEEN 1 AND 16384),
+    viewer_until bigint,
+    lease_id bytea CHECK (octet_length(lease_id) = 16),
+    lease_until bigint
+);
+CREATE INDEX IF NOT EXISTS viewer_invitation_vault_expiry
+    ON tauminus_hub.viewer_invitations (vault, expires_at);
 COMMIT;

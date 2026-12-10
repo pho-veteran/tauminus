@@ -49,6 +49,8 @@ import { paneIds } from "./layout.ts";
 import { LIFECYCLE_LABEL, type OriginKind, tabLifecycleOf, tabOriginOf } from "./origin.ts";
 import { useKeymap } from "@/app/use-keymap.ts";
 
+import { viewerShares, type ViewerStatus } from "@/ipc/viewer-share.ts";
+import { ViewerShareDialog } from "./ViewerShareDialog.tsx";
 import { TabRenameField, tabActions, tabCancelReason } from "./TabActions.tsx";
 import type { Tab } from "./workspace.ts";
 
@@ -337,6 +339,23 @@ function TabItem({
     },
     [workspace, tab.root],
   );
+  const [sharing, setSharing] = useState<{ joining: boolean; session?: number }>();
+  const [viewerStatus, setViewerStatus] = useState<ViewerStatus>();
+  const sessionForShare = workspace.terminal(tab.focused)?.sessionId;
+  const menuOpen = Boolean(menu.at);
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    let live = true;
+    void viewerShares
+      .status(sessionForShare)
+      .then((result) => {
+        if (live) setViewerStatus(result);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [menuOpen, sessionForShare]);
   const placeHost = shell.tabs.tabPlace(tab).host;
   const originNow = () =>
     tabOriginOf(
@@ -561,12 +580,25 @@ function TabItem({
           onClick={() => shell.tabs.requestCloseTab(tab.id)}
         />
       </span>
+      {sharing && (
+        <ViewerShareDialog
+          session={sharing.session}
+          joining={sharing.joining}
+          onClose={() => setSharing(undefined)}
+        />
+      )}
       {menu.at && (
         <Menu
           x={menu.at.x}
           y={menu.at.y}
           label={`Actions for ${name}`}
-          items={tabActions(shell, keymap, tab, maximized, onRename, menuAgent, cancelUnavailable)}
+          items={tabActions(shell, keymap, tab, maximized, onRename, menuAgent, cancelUnavailable, {
+            ...(viewerStatus?.canInvite &&
+              sessionForShare !== undefined && {
+                invite: () => setSharing({ joining: false, session: sessionForShare }),
+              }),
+            ...(viewerStatus?.canWatch && { join: () => setSharing({ joining: true }) }),
+          })}
           onClose={menu.close}
           opener={menu.at.opener}
         />

@@ -10,6 +10,7 @@ use tauminus_team::{DeviceId, Entry, Hash, Invite, Log, Op, VaultId};
 
 mod receiver;
 mod slack;
+mod viewers;
 
 const HELP: &str = "Usage: tauminus-hub audit-membership FIRST_HASH CHECKPOINT_SEQUENCE CHECKPOINT_HASH [--event EVENT]
 
@@ -25,6 +26,7 @@ Events: create, add-member, add-device, set-access, remove-member, remove-device
 The following operator commands use a local PostgreSQL database. Set
 TAUMINUS_HUB_PGHOST, TAUMINUS_HUB_PGUSER and TAUMINUS_HUB_PGDATABASE.
 TAUMINUS_HUB_PGPORT and TAUMINUS_HUB_PGPASSWORD are optional.
+  serve-viewers TLS_ADDR             Serve authenticated viewer invitations over mutual TLS.
   serve-slack LOOPBACK_ADDR local PROJECT
                                   Enable Slack POST /hooks/slack behind a TLS proxy.
                                   Set TAUMINUS_HUB_SLACK_SIGNING_SECRET, TAUMINUS_HUB_SLACK_TEAM,
@@ -150,6 +152,11 @@ fn run(args: &[String], mut out: impl Write) -> Result<(), Box<dyn std::error::E
     if matches!(args, [help] if help == "--help" || help == "-h") {
         writeln!(out, "{HELP}")?;
         return Ok(());
+    }
+    if let [cmd, address] = args
+        && cmd == "serve-viewers"
+    {
+        return viewers::serve(address);
     }
     if let [cmd, address, target, project] = args
         && cmd == "serve-slack"
