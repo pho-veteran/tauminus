@@ -13,6 +13,7 @@ use tokio_rustls::rustls;
 
 mod dense;
 mod identities;
+mod leases;
 use identities::{CA, HOST, HOST_KEY, PHONE, PHONE_KEY, TABLET, TABLET_KEY};
 
 fn cert(pem: &str) -> CertificateDer<'static> {
@@ -85,6 +86,19 @@ struct Host {
 }
 
 impl Host {
+    async fn socket(&self) -> (TcpStream, JoinHandle<io::Result<()>>) {
+        let listener = Arc::clone(&self.listener);
+        let service = self.service.clone();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await?;
+            service.serve(socket).await
+        });
+        let socket = TcpStream::connect(self.listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        (socket, server)
+    }
+
     async fn peer(
         &self,
         name: &str,
@@ -95,15 +109,7 @@ impl Host {
         io::Result<(Vec<u8>, WatchOutput)>,
         JoinHandle<io::Result<()>>,
     ) {
-        let listener = Arc::clone(&self.listener);
-        let service = self.service.clone();
-        let server = tokio::spawn(async move {
-            let (socket, _) = listener.accept().await?;
-            service.serve(socket).await
-        });
-        let socket = TcpStream::connect(self.listener.local_addr().unwrap())
-            .await
-            .unwrap();
+        let (socket, server) = self.socket().await;
         let view = WatchOutput::connect(
             socket,
             ServerName::try_from(name.to_owned()).unwrap(),
@@ -648,14 +654,8 @@ async fn blocked_screen_write_cannot_resume_with_a_replaced_grant() {
     use std::task::Poll;
     let rights = Arc::new(Rights::default());
     let session = SessionId::new(42);
-    let grant = Arc::new(watch::channel(false).0);
-    rights
-        .lock()
-        .peers
-        .entry(b"peer".to_vec())
-        .or_default()
-        .insert(session, grant.clone());
-    let binding = rights.bind(b"peer", session).unwrap();
+    rights.allow(b"peer", session);
+    let binding = rights.bind(b"peer", session, None).unwrap();
     let (output, mut receiver) = tokio::io::duplex(1);
     let mut output = GrantedWriter {
         output,
@@ -671,15 +671,8 @@ async fn blocked_screen_write_cannot_resume_with_a_replaced_grant() {
             Poll::Ready(())
         })
         .await;
-        {
-            let mut registry = rights.lock();
-            grant.send_replace(true);
-            registry
-                .peers
-                .get_mut(b"peer".as_slice())
-                .unwrap()
-                .insert(session, Arc::new(watch::channel(false).0));
-        }
+        rights.cancel(Revocation::Device(b"peer"));
+        rights.allow(b"peer", session);
         assert_eq!(receiver.read_u8().await.unwrap(), b'A');
         assert_eq!(
             pending.await.unwrap_err().kind(),

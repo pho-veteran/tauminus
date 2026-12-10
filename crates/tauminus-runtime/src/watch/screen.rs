@@ -226,16 +226,43 @@ impl WatchScreen {
         key: PrivateKeyDer<'static>,
         target: WatchTarget,
     ) -> io::Result<(ScreenSnapshot, Self)> {
-        let (first, stream) = open_screen(connect(
+        Self::open(connect(
             socket,
             host,
             host_roots,
             chain,
             key,
             target,
-            SCREEN_PROTOCOL,
+            (SCREEN_PROTOCOL, None),
         ))
-        .await?;
+        .await
+    }
+
+    /// Attach to this invitation's screen checkpoint and follow its live frames.
+    pub async fn connect_lease(
+        socket: TcpStream,
+        host: ServerName<'static>,
+        host_roots: RootCertStore,
+        chain: Vec<CertificateDer<'static>>,
+        key: PrivateKeyDer<'static>,
+        lease: WatchLease,
+    ) -> io::Result<(ScreenSnapshot, Self)> {
+        Self::open(connect(
+            socket,
+            host,
+            host_roots,
+            chain,
+            key,
+            lease.target,
+            (LEASE_SCREEN_PROTOCOL, Some(lease.id)),
+        ))
+        .await
+    }
+
+    async fn open(
+        handshake: impl Future<Output = io::Result<tokio_rustls::client::TlsStream<TcpStream>>>,
+    ) -> io::Result<(ScreenSnapshot, Self)> {
+        let (first, stream) = open_screen(handshake).await?;
         Ok((first, Self(stream)))
     }
 

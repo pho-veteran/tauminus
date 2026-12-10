@@ -4,7 +4,8 @@
 //! Read-only session transport for a host that has provisioned peer certificates.
 //! The host owns its listener and assigns grants locally. TLS authenticates both
 //! ends. The client's only request is the host-issued runtime instance followed
-//! by its big-endian session number. The response is a length-prefixed tail and
+//! by its big-endian session number. An invitation protocol also includes the
+//! host's 16-byte lease ID. The response is a length-prefixed tail and
 //! live chunks in v2. In v3, a checkpoint precedes ordered bytes and grid changes.
 //! A quiet or blocked subscription expires; its grant can reconnect.
 
@@ -12,7 +13,7 @@ use std::{
     collections::HashMap,
     io,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tauminus_app::{DeviceAccess, DeviceAuthorizer, RECENT_OUTPUT, SessionManager};
 use tauminus_domain::SessionId;
@@ -26,23 +27,29 @@ use tokio_rustls::{
     TlsAcceptor, TlsConnector,
     rustls::{
         ClientConfig, RootCertStore, ServerConfig,
-        crypto::ring,
+        crypto::{SecureRandom, ring},
         pki_types::{CertificateDer, PrivateKeyDer, ServerName},
         server::WebPkiClientVerifier,
         version::TLS13,
     },
 };
 
+mod grants;
 mod screen;
+use grants::{Revocation, Rights};
 pub use screen::{CheckpointUnavailable, WatchScreen, WatchScreenFrame};
 
 const SCREEN_PROTOCOL: &[u8] = b"tauminus.watch.v3";
 const PROTOCOL: &[u8] = b"tauminus.watch.v2";
+const LEASE_SCREEN_PROTOCOL: &[u8] = b"tauminus.watch.lease.v3";
+const LEASE_PROTOCOL: &[u8] = b"tauminus.watch.lease.v2";
+/// Maximum lifetime the host accepts for an invitation.
+pub const MAX_WATCH_LEASE: Duration = Duration::from_secs(24 * 60 * 60);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_PEER_WATCHES: usize = 4;
 
-/// Issued by the trusted host when it grants access. Keep both fields when
+/// Names a live session without granting access. Keep both fields when
 /// reconnecting: session numbers start over when the session manager restarts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WatchTarget {
@@ -50,102 +57,24 @@ pub struct WatchTarget {
     pub session: SessionId,
 }
 
+/// Host-issued identifier for one viewer invitation. A connection also needs
+/// the enrolled leaf certificate and its private key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WatchLease {
+    pub target: WatchTarget,
+    pub id: [u8; 16],
+}
+
+fn random_id(random: &dyn SecureRandom) -> io::Result<[u8; 16]> {
+    let mut id = [0; 16];
+    random
+        .fill(&mut id)
+        .map_err(|_| io::Error::other("watch identity unavailable"))?;
+    Ok(id)
+}
+
 fn denied() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, "watch unavailable")
-}
-
-type Grants = HashMap<SessionId, Arc<watch::Sender<bool>>>;
-
-#[derive(Debug)]
-struct Active {
-    peer: Vec<u8>,
-    session: SessionId,
-    revoked: Arc<watch::Sender<bool>>,
-}
-
-#[derive(Debug, Default)]
-struct Registry {
-    peers: HashMap<Vec<u8>, Grants>,
-    bindings: HashMap<u64, Active>,
-    next: u64,
-}
-
-#[derive(Debug, Default)]
-struct Rights(Mutex<Registry>);
-
-impl Rights {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Registry> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn bind(self: &Arc<Self>, peer: &[u8], session: SessionId) -> io::Result<Binding> {
-        let mut registry = self.lock();
-        let grant = registry
-            .peers
-            .get(peer)
-            .and_then(|s| s.get(&session))
-            .cloned()
-            .ok_or_else(denied)?;
-        if registry
-            .bindings
-            .values()
-            .filter(|b| b.peer == peer)
-            .count()
-            >= MAX_PEER_WATCHES
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "device watch capacity reached",
-            ));
-        }
-        let id = registry.next.checked_add(1).ok_or_else(denied)?;
-        registry.next = id;
-        let revoked = grant.subscribe();
-        registry.bindings.insert(
-            id,
-            Active {
-                peer: peer.to_vec(),
-                session,
-                revoked: grant,
-            },
-        );
-        Ok(Binding {
-            rights: Arc::clone(self),
-            id,
-            revoked,
-        })
-    }
-}
-
-impl DeviceAuthorizer for Rights {
-    fn with_access(
-        &self,
-        connection: u64,
-        session: SessionId,
-        visit: &mut dyn FnMut(DeviceAccess),
-    ) {
-        let registry = self.lock();
-        if let Some(binding) = registry.bindings.get(&connection)
-            && binding.session == session
-            && !*binding.revoked.borrow()
-        {
-            visit(DeviceAccess::Watch);
-        }
-    }
-}
-
-struct Binding {
-    rights: Arc<Rights>,
-    id: u64,
-    revoked: watch::Receiver<bool>,
-}
-
-impl Drop for Binding {
-    fn drop(&mut self) {
-        self.rights.lock().bindings.remove(&self.id);
-    }
 }
 
 /// Opt-in acceptor. The caller supplies a private trust store for client
@@ -157,6 +86,7 @@ pub struct WatchHost {
     sessions: Arc<SessionManager>,
     capacity: Arc<Semaphore>,
     instance: [u8; 16],
+    random: &'static dyn SecureRandom,
     idle_timeout: Duration,
 }
 
@@ -176,11 +106,8 @@ impl WatchHost {
         let crypto = Arc::new(ring::default_provider());
         // TLS authenticates a host across restarts. This fresh identifier binds
         // grants to this installation of the live session manager on that host.
-        let mut instance = [0; 16];
-        crypto
-            .secure_random
-            .fill(&mut instance)
-            .map_err(|_| io::Error::other("runtime identity unavailable"))?;
+        let random = crypto.secure_random;
+        let instance = random_id(random)?;
         let verifier = WebPkiClientVerifier::builder_with_provider(
             Arc::new(client_roots),
             Arc::clone(&crypto),
@@ -193,7 +120,14 @@ impl WatchHost {
             .with_client_cert_verifier(verifier)
             .with_single_cert(chain, key)
             .map_err(io::Error::other)?;
-        tls.alpn_protocols = vec![SCREEN_PROTOCOL.to_vec(), PROTOCOL.to_vec()];
+        tls.alpn_protocols = [
+            LEASE_SCREEN_PROTOCOL,
+            LEASE_PROTOCOL,
+            SCREEN_PROTOCOL,
+            PROTOCOL,
+        ]
+        .map(<[u8]>::to_vec)
+        .into();
         tls.send_tls13_tickets = 0;
         let rights = Arc::new(Rights::default());
         sessions
@@ -210,47 +144,57 @@ impl WatchHost {
             sessions,
             capacity: Arc::new(Semaphore::new(32)),
             instance,
+            random,
             idle_timeout: IDLE_TIMEOUT,
         })
     }
 
-    /// A trusted host action permits this exact leaf to watch one live session.
-    pub fn allow(&self, peer: &CertificateDer<'_>, session: SessionId) -> io::Result<WatchTarget> {
+    /// Resolve the current session on this host for the trusted invitation issuer.
+    /// The returned target can be recorded before the recipient enrolls or redeems.
+    pub fn target(&self, session: SessionId) -> io::Result<WatchTarget> {
         self.sessions.meta(session).map_err(|_| denied())?;
-        self.rights
-            .lock()
-            .peers
-            .entry(peer.as_ref().to_vec())
-            .or_default()
-            .entry(session)
-            .or_insert_with(|| Arc::new(watch::channel(false).0));
         Ok(WatchTarget {
             instance: self.instance,
             session,
         })
     }
 
-    /// Remove every grant for this device. Returning means the old subscriptions
-    /// and their sockets are dropped, including a view waiting on a quiet session.
-    pub async fn revoke(&self, peer: &CertificateDer<'_>) {
-        let grants: Vec<_> = {
-            let mut registry = self.rights.lock();
-            registry.peers.remove(peer.as_ref());
-            // Include bindings a concurrent revoke has already signalled: every
-            // caller waits for the old sockets to drop, even on a repeated revoke.
-            registry
-                .bindings
-                .values()
-                .filter(|b| b.peer == peer.as_ref())
-                .map(|b| {
-                    b.revoked.send_replace(true);
-                    Arc::clone(&b.revoked)
-                })
-                .collect()
-        };
-        for grant in grants {
-            grant.closed().await;
+    /// A trusted host action permits this exact leaf to watch one live session.
+    pub fn allow(&self, peer: &CertificateDer<'_>, session: SessionId) -> io::Result<WatchTarget> {
+        let target = self.target(session)?;
+        self.rights.allow(peer.as_ref(), session);
+        Ok(target)
+    }
+
+    /// Called by the trusted host after the invitation issuer authorizes the
+    /// enrolled leaf. The deadline is absolute and cannot be extended on reconnect.
+    pub fn allow_until(
+        &self,
+        peer: &CertificateDer<'_>,
+        target: WatchTarget,
+        expires_at: SystemTime,
+    ) -> io::Result<WatchLease> {
+        if self.target(target.session)? != target {
+            return Err(denied());
         }
+        let lease = WatchLease {
+            target,
+            id: random_id(self.random)?,
+        };
+        self.rights.allow_until(peer.as_ref(), lease, expires_at)?;
+        Ok(lease)
+    }
+
+    /// Remove one invitation and wait for its sockets, including idle ones.
+    pub async fn revoke_lease(&self, lease: WatchLease) {
+        if lease.target.instance == self.instance {
+            self.rights.revoke(Revocation::Lease(lease)).await;
+        }
+    }
+
+    /// Remove every grant for this device and wait for its old sockets to drop.
+    pub async fn revoke(&self, peer: &CertificateDer<'_>) {
+        self.rights.revoke(Revocation::Device(peer.as_ref())).await;
     }
 
     pub async fn serve(&self, socket: TcpStream) -> io::Result<()> {
@@ -258,11 +202,13 @@ impl WatchHost {
             .capacity
             .try_acquire()
             .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "watch capacity reached"))?;
-        let (socket, session, screen) = timeout(HELLO_TIMEOUT, async {
+        let (socket, session, screen, lease_id) = timeout(HELLO_TIMEOUT, async {
             let mut socket = self.tls.accept(socket).await?;
-            let screen = match socket.get_ref().1.alpn_protocol() {
-                Some(SCREEN_PROTOCOL) => true,
-                Some(PROTOCOL) => false,
+            let (screen, leased) = match socket.get_ref().1.alpn_protocol() {
+                Some(LEASE_SCREEN_PROTOCOL) => (true, true),
+                Some(LEASE_PROTOCOL) => (false, true),
+                Some(SCREEN_PROTOCOL) => (true, false),
+                Some(PROTOCOL) => (false, false),
                 _ => return Err(denied()),
             };
             let mut instance = [0; 16];
@@ -271,7 +217,14 @@ impl WatchHost {
                 return Err(denied());
             }
             let session = SessionId::new(socket.read_u64().await?);
-            Ok((socket, session, screen))
+            let lease_id = if leased {
+                let mut id = [0; 16];
+                socket.read_exact(&mut id).await?;
+                Some(id)
+            } else {
+                None
+            };
+            Ok((socket, session, screen, lease_id))
         })
         .await??;
         let peer = socket
@@ -280,7 +233,8 @@ impl WatchHost {
             .peer_certificates()
             .and_then(|certs| certs.first())
             .ok_or_else(denied)?;
-        let mut binding = self.rights.bind(peer.as_ref(), session)?;
+        let mut binding = self.rights.bind(peer.as_ref(), session, lease_id)?;
+        let connection = binding.id;
         // Drop the socket before the binding's revocation receiver, including
         // on external task cancellation and on a denied or failed attachment.
         let mut socket = socket;
@@ -288,22 +242,22 @@ impl WatchHost {
         let mut output = GrantedWriter {
             output,
             rights: &self.rights,
-            connection: binding.id,
+            connection,
             session,
         };
         let mut unexpected = [0];
         tokio::select! {
             biased;
-            _ = binding.revoked.changed() => Err(denied()),
+            _ = binding.ended() => Err(denied()),
             received = input.read(&mut unexpected) => match received? {
                 0 => Ok(()),
                 _ => Err(io::Error::new(io::ErrorKind::InvalidData, "watch accepts no further requests")),
             },
             result = async {
                 if screen {
-                    return screen::serve(&self.sessions, binding.id, session, output, self.idle_timeout).await;
+                    return screen::serve(&self.sessions, connection, session, output, self.idle_timeout).await;
                 }
-                let (tail, mut view) = self.sessions.attach_authorized_device(binding.id, session).map_err(|_| denied())?;
+                let (tail, mut view) = self.sessions.attach_authorized_device(connection, session).map_err(|_| denied())?;
                 timeout(self.idle_timeout, frame(&mut output, &tail)).await??;
                 loop {
                     let bytes = timeout(self.idle_timeout, view.next_output()).await?.map_err(io::Error::other)?;
@@ -330,14 +284,11 @@ impl<W: AsyncWrite + Unpin> GrantedWriter<'_, W> {
         &mut self,
         poll: impl FnOnce(std::pin::Pin<&mut W>) -> std::task::Poll<io::Result<T>>,
     ) -> std::task::Poll<io::Result<T>> {
-        let registry = self.rights.lock();
-        let Some(binding) = registry.bindings.get(&self.connection) else {
-            return std::task::Poll::Ready(Err(denied()));
-        };
-        if binding.session != self.session || *binding.revoked.borrow() {
-            return std::task::Poll::Ready(Err(denied()));
-        }
-        poll(std::pin::Pin::new(&mut self.output))
+        self.rights
+            .with_grant(self.connection, self.session, || {
+                poll(std::pin::Pin::new(&mut self.output))
+            })
+            .unwrap_or_else(|| std::task::Poll::Ready(Err(denied())))
     }
 }
 
@@ -404,9 +355,44 @@ impl WatchOutput {
         key: PrivateKeyDer<'static>,
         target: WatchTarget,
     ) -> io::Result<(Vec<u8>, Self)> {
+        Self::open(connect(
+            socket,
+            host,
+            host_roots,
+            chain,
+            key,
+            target,
+            (PROTOCOL, None),
+        ))
+        .await
+    }
+
+    /// Attach using the specific invitation even if this device holds other grants.
+    pub async fn connect_lease(
+        socket: TcpStream,
+        host: ServerName<'static>,
+        host_roots: RootCertStore,
+        chain: Vec<CertificateDer<'static>>,
+        key: PrivateKeyDer<'static>,
+        lease: WatchLease,
+    ) -> io::Result<(Vec<u8>, Self)> {
+        Self::open(connect(
+            socket,
+            host,
+            host_roots,
+            chain,
+            key,
+            lease.target,
+            (LEASE_PROTOCOL, Some(lease.id)),
+        ))
+        .await
+    }
+
+    async fn open(
+        handshake: impl Future<Output = io::Result<tokio_rustls::client::TlsStream<TcpStream>>>,
+    ) -> io::Result<(Vec<u8>, Self)> {
         timeout(HELLO_TIMEOUT, async {
-            let mut stream =
-                connect(socket, host, host_roots, chain, key, target, PROTOCOL).await?;
+            let mut stream = handshake.await?;
             let tail = read_frame(&mut stream).await?;
             Ok((tail, Self(stream)))
         })
@@ -426,7 +412,7 @@ async fn connect(
     chain: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
     target: WatchTarget,
-    protocol: &[u8],
+    (protocol, lease_id): (&[u8], Option<[u8; 16]>),
 ) -> io::Result<tokio_rustls::client::TlsStream<TcpStream>> {
     let mut tls = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
         .with_protocol_versions(&[&TLS13])
@@ -443,6 +429,9 @@ async fn connect(
     }
     stream.write_all(&target.instance).await?;
     stream.write_u64(target.session.get()).await?;
+    if let Some(id) = lease_id {
+        stream.write_all(&id).await?;
+    }
     stream.flush().await?;
     Ok(stream)
 }
