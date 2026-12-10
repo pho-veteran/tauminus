@@ -48,7 +48,13 @@ class Authority(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def do_GET(self):
+        if not self.server.device_flow or not self.server.device_flow.handle(self):
+            self.send_error(404)
+
     def do_POST(self):
+        if self.server.device_flow and self.server.device_flow.handle(self):
+            return
         expected = b"fixture-client:fixture-introspection-secret"
         proof = "Basic " + base64.b64encode(expected).decode()
         if self.path != "/introspect" or self.headers.get("Authorization") != proof:
@@ -61,6 +67,11 @@ class Authority(http.server.BaseHTTPRequestHandler):
             claims = dict(active=True, iss="https://fixture-issuer.invalid", aud="tauminus-test",
                           sub=token.removesuffix("-token"), scope="tauminus.viewer", token_type="Bearer",
                           exp=int(time.time()) + 120)
+        if self.server.device_flow and token in self.server.device_flow.tokens:
+            account, expiry = self.server.device_flow.tokens[token]
+            claims = dict(active=expiry > time.time(), iss="https://fixture-issuer.invalid",
+                          aud="tauminus-test", sub=account, scope="tauminus.viewer",
+                          token_type="Bearer", exp=expiry)
         data = json.dumps(claims).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -72,6 +83,10 @@ class Authority(http.server.BaseHTTPRequestHandler):
 def exercise():
     roles = json.load(sys.stdin)
     authority = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Authority)
+    authority.device_flow = None
+    if os.environ.get("TAUMINUS_VIEWER_TEST_DESKTOP"):
+        import viewer_ui
+        authority.device_flow = viewer_ui.DeviceFlow()
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(profile / "server.pem", profile / "server.key")
     authority.socket = tls.wrap_socket(authority.socket, server_side=True)
@@ -149,8 +164,13 @@ def exercise():
         expiring = call("owner", {**issue, "lifetime": 1})
         time.sleep(max(0, expiring["expires_at"] - time.time()) + 0.05)
         call("viewer", dict(kind="redeem", invitation=expiring["invitation"]), 403)
-        subprocess.run([hub_binary, *roles["membership_args"]], check=True, timeout=15,
-                       input=base64.b64decode(roles["membership_input"]), stdout=subprocess.PIPE)
+        def remove_member():
+            subprocess.run([hub_binary, *roles["membership_args"]], check=True, timeout=15,
+                           input=base64.b64decode(roles["membership_input"]), stdout=subprocess.PIPE)
+        if authority.device_flow:
+            viewer_ui.exercise(roles, profile, port, authority.server_port, authority.device_flow, remove_member)
+        else:
+            remove_member()
         call("viewer", redeem, 403)
         call("owner", poll, 403)
     finally:
