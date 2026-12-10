@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 Tauminus contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Verify PR 787 app and store
+on:
+  push:
+    branches: [verify/pr787-2c12ea07]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp ci/pr787-candidate.patch "$RUNNER_TEMP/candidate.patch"
+          git checkout --detach 93eecd7971a51bdc2843001e69799dfd10b0ff01
+          git apply --index --check "$RUNNER_TEMP/candidate.patch"
+          git apply --index "$RUNNER_TEMP/candidate.patch"
+          test "$(git write-tree)" = 2c12ea07ae5f067ac49d7249b05a135135d60422
+          test "$(git hash-object crates/tauminus-app/src/host_install/facts.rs)" = fd065957155b3d1858a6eccc0a505f3481bd8297
+          git diff --cached --check
+          git diff --exit-code
+          git write-tree
+      - name: Install and check the runner tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          sudo apt-get update -qq
+          sudo apt-get install -y git bison libevent-dev libncurses-dev libssl-dev libsqlite3-dev pkg-config zlib1g-dev
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 -o tmux.tar.gz https://github.com/tmux/tmux/releases/download/3.6/tmux-3.6.tar.gz
+          echo '136db80cfbfba617a103401f52874e7c64927986b65b1b700350b6058ad69607  tmux.tar.gz' | sha256sum --check -
+          tar -xzf tmux.tar.gz
+          cd tmux-3.6
+          ./configure --prefix="$RUNNER_TEMP/tmux"
+          make -j2
+          make install
+          echo "$RUNNER_TEMP/tmux/bin" >> "$GITHUB_PATH"
+          cd "$GITHUB_WORKSPACE"
+          id
+          git --version
+          "$RUNNER_TEMP/tmux/bin/tmux" -V
+          python3 -V
+          rustup toolchain install 1.99.1 --profile minimal --component clippy --component rustfmt
+          rustc +1.99.1 -V
+      - name: Format and strict app and store Clippy
+        run: |
+          cargo +1.99.1 fmt --all -- --check
+          cargo +1.99.1 clippy --locked -p tauminus-app -p tauminus-store --all-targets -- -D warnings
+      - name: Run both complete Rust library suites
+        run: |
+          test "$(id -u)" -ne 0
+          git --version
+          tmux -V
+          cargo +1.99.1 test --locked --no-fail-fast -p tauminus-app -p tauminus-store --lib -- --test-threads=2
