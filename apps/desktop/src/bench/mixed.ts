@@ -31,6 +31,32 @@ export function remotePayloadPath(remoteHome: string): string {
   return `${remoteHome.replace(/\/+$/, "")}/source/payload.bin`;
 }
 
+export async function copyFixturePayload(
+  files: Pick<FilesClient, "approvalWait" | "copyFile">,
+  source: number,
+  path: string,
+  into: string,
+  progress: (message: string) => void,
+) {
+  const approval = files.approvalWait;
+  const unsubscribe = approval?.subscribe(() => {
+    if (approval.getSnapshot()) progress("Waiting for native transfer approval");
+  });
+  try {
+    progress(`Working agent and open SFTP session; requesting ${path} into ${into}`);
+    return await files.copyFile({
+      from: source,
+      path,
+      to: null,
+      into,
+      name: "payload.bin",
+      replace: null,
+    });
+  } finally {
+    unsubscribe?.();
+  }
+}
+
 const CURSOR_QUERY = "\x1b[6n";
 
 /** Count DSR cursor-position queries across an output chunk and retain the max-3-char split tail. */
@@ -77,6 +103,7 @@ export async function mixedLoad<T>(
   panes: TerminalController[],
   flood: () => Promise<T>,
   flooding: () => boolean,
+  progress: (message: string) => void,
 ) {
   const files = shell.files;
   if (!files) throw new Error("Mixed load needs the native Files service");
@@ -198,14 +225,13 @@ export async function mixedLoad<T>(
     }
     const opened = await files.open(host.id, async () => ({ kind: "cancel" }));
     sftp = opened.id;
-    transfer = await files.copyFile({
-      from: sftp,
-      path: remotePayloadPath(opened.home),
-      to: null,
-      into: joinLocalPath(home, "received"),
-      name: "payload.bin",
-      replace: null,
-    });
+    transfer = await copyFixturePayload(
+      files,
+      sftp,
+      remotePayloadPath(opened.home),
+      joinLocalPath(home, "received"),
+      progress,
+    );
     const status = async () =>
       (await files.transfers()).find((r) => r.id === transfer && r.session === sftp);
     const startBy = now() + 15_000;

@@ -7,8 +7,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { Workbench } from "@/app/workbench.ts";
 import { openSettingsStorage } from "@/app/settings-storage.ts";
 import { fakeSettings } from "@/ipc/fake-settings.ts";
+import type { FilesClient } from "@/ipc/files.ts";
 import {
   consumeCursorQueries,
+  copyFixturePayload,
   isWindowsHome,
   joinLocalPath,
   mixedAgentCommand,
@@ -505,6 +507,49 @@ it.each([
   ["/fixture/home", "/fixture/home/source/payload.bin"],
 ])("joins the SFTP payload to remote home %s", (home, expected) => {
   expect(remotePayloadPath(home)).toBe(expected);
+});
+
+it("reports a pending native transfer selection and leaves the choice to the dialog", async () => {
+  let changed: (() => void) | undefined;
+  const stopWaiting = vi.fn<() => void>();
+  const unsubscribe = vi.fn<() => void>();
+  const source = "/source/payload.bin";
+  const dest = "/tmp/tauminus-mixed-test/home/received";
+  const failure = new Error("Transfer access cancelled");
+  const copyFile = vi.fn<FilesClient["copyFile"]>(async () => {
+    changed?.();
+    throw failure;
+  });
+  const progress = vi.fn<(message: string) => void>();
+  await expect(
+    copyFixturePayload(
+      {
+        approvalWait: {
+          getSnapshot: () => stopWaiting,
+          subscribe: (fn) => {
+            changed = fn;
+            return unsubscribe;
+          },
+        },
+        copyFile,
+      },
+      7,
+      source,
+      dest,
+      progress,
+    ),
+  ).rejects.toBe(failure);
+  expect(copyFile).toHaveBeenCalledWith({
+    from: 7,
+    path: source,
+    to: null,
+    into: dest,
+    name: "payload.bin",
+    replace: null,
+  });
+  expect(progress.mock.calls.at(-1)).toEqual(["Waiting for native transfer approval"]);
+  expect(stopWaiting).not.toHaveBeenCalled();
+  expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
 it("counts coalesced cursor queries even when followed by >16 trailing characters", () => {

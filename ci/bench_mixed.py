@@ -827,7 +827,13 @@ def measure(binary, xtask, out, scratch, report, sftp_server=None):
                 deadline = time.monotonic() + 360
                 while not raw.exists():
                     if app.poll() is not None or time.monotonic() >= deadline:
-                        raise RuntimeError(f"mixed report missing, desktop exit {app.poll()}")
+                        message = f"mixed report missing, desktop exit {app.poll()}"
+                        progress = raw.with_suffix(raw.suffix + ".log")
+                        with suppress(OSError):
+                            lines = progress.read_text(encoding="utf-8", errors="replace").splitlines()
+                            if lines:
+                                message += f"; last desktop milestone: {lines[-1][:512]}"
+                        raise RuntimeError(message)
                     try:
                         backend, web = sample_processes(
                             app.pid,
@@ -1116,6 +1122,25 @@ def check_windows_firewall_log(text, measured_pids=None, sftp_port=None):
         raise RuntimeError(f"Windows firewall log missing loopback traffic on SFTP port {sftp_port}")
 
 
+def cleanup_fixture(scratch, samples):
+    webview = scratch / "home" / "webview2"
+    if sys.platform == "win32" and webview.is_dir():
+        observed = {identity for sample in samples for identity in sample[3].split(",") if identity}
+        deadline = time.monotonic() + 30
+        while True:
+            owners = set()
+            entries = windows_process_entries(0, user_data_dir=webview, user_data_pids=owners)
+            if not owners and not any(
+                name.lower() == "msedgewebview2.exe" and f"{pid}/{start}" in observed
+                for pid, _parent, name, start, _rss in entries
+            ):
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"WebView2 still owns the fixture profile at {webview}")
+            time.sleep(.25)
+    shutil.rmtree(scratch)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?", type=Path)
@@ -1163,7 +1188,9 @@ def main():
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     report = {"samples": []}
-    with tempfile.TemporaryDirectory(prefix="tauminus-mixed-") as temp:
+    scratch = Path(tempfile.mkdtemp(prefix="tauminus-mixed-")).resolve()
+    result_file = out / "mixed.json"
+    try:
         try:
             xtask = args.xtask.resolve(strict=True)
             sftp_server = args.sftp_server
@@ -1172,11 +1199,17 @@ def main():
                 sftp_server = xtask.parent / "examples" / executable
             if sftp_server is not None:
                 sftp_server = sftp_server.resolve(strict=True)
-            measure(args.binary.resolve(strict=True), xtask, out, Path(temp).resolve(), report, sftp_server)
+            measure(args.binary.resolve(strict=True), xtask, out, scratch, report, sftp_server)
             report["failed"] = check(report)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
             report["failed"] = [str(error)]
-    (out / "mixed.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+        result_file.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    finally:
+        try:
+            cleanup_fixture(scratch, report["samples"])
+        except (OSError, RuntimeError) as error:
+            report.setdefault("failed", []).append(f"fixture cleanup at {scratch}: {error}")
+            result_file.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print(json.dumps({k: v for k, v in report.items() if k not in ("samples", "overlap")}, indent=2))
     return int(bool(report["failed"]))
 

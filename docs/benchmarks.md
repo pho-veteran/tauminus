@@ -5,13 +5,15 @@ machine, and the exact command, so it can be repeated.
 
 ## Four-pane mixed load
 
-The opt-in Linux `Mixed-load bench` workflow builds the release desktop with
+The opt-in `Mixed-load bench` workflow runs the release desktop on Linux, macOS and Windows. It builds the frontend with
 `VITE_TAUMINUS_BENCH=1 pnpm exec vite build --mode bench-mixed`. Three panes run
 `xtask flood yes 60` while the fourth measures input-to-paint latency. One local
 fixture process reports Working through its agent PTY once a second. The Files
 queue copies a selected remote file into an empty local folder using the Files
-page's copy command. The read-only loopback SFTP server paces the 32 MiB download at 256 KiB/s.
-The measured desktop has only the loopback network interface.
+page's copy command. On an attended runner, confirm the read of `source/payload.bin` on the
+fixture's loopback host and the write to its `home/received` folder in the native transfer dialogs.
+The desktop logs the requested paths and the pending approval in `mixed-native.json.log`.
+The read-only loopback SFTP server paces the 32 MiB download at 256 KiB/s.
 
 The runner samples the backend and its WebKit descendants about once per second.
 The RSS budget applies to the sum of WebKit RSS. Every in-flood sample must be

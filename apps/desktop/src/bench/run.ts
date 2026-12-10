@@ -681,6 +681,7 @@ async function measure(
           true,
         ),
       () => mixedFlooding(floods),
+      (message) => note(quiet, message),
     );
     type(quiet, `xtask flood report ${toHex(JSON.stringify(report))}`);
     return;

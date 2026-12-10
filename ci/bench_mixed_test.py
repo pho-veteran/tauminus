@@ -31,6 +31,67 @@ from bench_mixed import (
 
 
 class ScratchDesktopTest(unittest.TestCase):
+    def test_cleanup_error_preserves_measurement_failure_in_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            scratch = root / "fixture"
+            scratch.mkdir()
+            out = root / "measurements"
+            executable = Path(sys.executable)
+            args = ["bench_mixed.py", str(executable), str(executable), str(out),
+                    "--sftp-server", str(executable)]
+            def locked(path, _samples):
+                self.assertEqual(path, scratch)
+                self.assertEqual(json.loads((out / "mixed.json").read_text())["failed"],
+                                 ["mixed report missing"])
+                raise PermissionError("profile is still open")
+            with (mock.patch.object(sys, "argv", args),
+                  mock.patch.object(tempfile, "mkdtemp", return_value=str(scratch)),
+                  mock.patch.object(bench_mixed, "measure", side_effect=RuntimeError("mixed report missing")),
+                  mock.patch.object(bench_mixed, "cleanup_fixture", side_effect=locked)):
+                self.assertEqual(bench_mixed.main(), 1)
+            errors = json.loads((out / "mixed.json").read_text())["failed"]
+            self.assertEqual(errors[0], "mixed report missing")
+            self.assertIn("profile is still open", errors[1])
+
+    def test_cleanup_waits_for_the_fixture_webview(self):
+        with tempfile.TemporaryDirectory() as temp:
+            scratch = Path(temp) / "tauminus-mixed-test"
+            webview = scratch / "home" / "webview2"
+            webview.mkdir(parents=True)
+            snapshots = iter([({42}, []), (set(), [(8, 0, "msedgewebview2.exe", 9, 230)]),
+                              (set(), [(8, 0, "msedgewebview2.exe", 10, 230)])])
+            def processes(_pid, user_data_dir, user_data_pids):
+                self.assertEqual(user_data_dir, webview)
+                self.assertTrue(webview.is_dir())
+                owners, entries = next(snapshots)
+                user_data_pids.update(owners)
+                return entries
+            with (mock.patch.object(sys, "platform", "win32"),
+                  mock.patch.object(bench_mixed, "windows_process_entries", side_effect=processes),
+                  mock.patch.object(bench_mixed.time, "sleep") as sleep):
+                bench_mixed.cleanup_fixture(scratch, [[123, 100, 230, "8/9"]])
+            self.assertEqual(sleep.call_count, 2)
+            self.assertFalse(scratch.exists())
+
+    def test_cleanup_leaves_a_live_webview_profile_in_place(self):
+        with tempfile.TemporaryDirectory() as temp:
+            scratch = Path(temp) / "tauminus-mixed-test"
+            webview = scratch / "home" / "webview2"
+            webview.mkdir(parents=True)
+
+            def still_running(_pid, user_data_dir, user_data_pids):
+                self.assertEqual(user_data_dir, webview)
+                user_data_pids.add(42)
+                return []
+
+            with (mock.patch.object(sys, "platform", "win32"),
+                  mock.patch.object(bench_mixed, "windows_process_entries", side_effect=still_running),
+                  mock.patch.object(bench_mixed.time, "monotonic", side_effect=[100, 130])):
+                with self.assertRaisesRegex(RuntimeError, "still owns the fixture profile"):
+                    bench_mixed.cleanup_fixture(scratch, [])
+            self.assertTrue(webview.is_dir())
+
     def test_saved_host_matches_the_issued_endpoint(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp) / "home"
