@@ -34,19 +34,20 @@ class ScratchDesktopTest(unittest.TestCase):
     def test_cleanup_error_preserves_measurement_failure_in_report(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            scratch = root / "fixture"
-            scratch.mkdir()
+            fixture = root / "fixture"
+            fixture.mkdir()
+            scratch_alias = fixture / ".." / fixture.name
             out = root / "measurements"
             executable = Path(sys.executable)
             args = ["bench_mixed.py", str(executable), str(executable), str(out),
                     "--sftp-server", str(executable)]
             def locked(path, _samples):
-                self.assertEqual(path, scratch)
+                self.assertTrue(path.samefile(fixture))
                 self.assertEqual(json.loads((out / "mixed.json").read_text())["failed"],
                                  ["mixed report missing"])
                 raise PermissionError("profile is still open")
             with (mock.patch.object(sys, "argv", args),
-                  mock.patch.object(tempfile, "mkdtemp", return_value=str(scratch)),
+                  mock.patch.object(tempfile, "mkdtemp", return_value=str(scratch_alias)),
                   mock.patch.object(bench_mixed, "measure", side_effect=RuntimeError("mixed report missing")),
                   mock.patch.object(bench_mixed, "cleanup_fixture", side_effect=locked)):
                 self.assertEqual(bench_mixed.main(), 1)
