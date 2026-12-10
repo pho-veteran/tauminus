@@ -400,6 +400,7 @@ impl Run {
             Arc::clone(&sessions),
             Arc::clone(&screens) as Arc<dyn ScreenModel>,
             Sources {
+                host_settings: None,
                 process: None,
                 process_every: PROCESS_EVERY,
                 helper: Arc::new(NoHelperKnown),
@@ -1012,6 +1013,7 @@ async fn feeds_run(sequence: &[Fe]) -> Result<(), String> {
         last_saw_helper: AtomicBool::new(false),
     });
     let sources = Arc::new(Sources {
+        host_settings: None,
         process: None,
         process_every: PROCESS_EVERY,
         helper: Arc::clone(&locator) as Arc<dyn HelperLocator>,

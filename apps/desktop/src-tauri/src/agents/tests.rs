@@ -3807,6 +3807,7 @@ pub(super) mod runtime {
         });
         let source = Arc::new(Scripted::default());
         let sources = Arc::new(Sources {
+            host_settings: None,
             process: None,
             process_every: PROCESS_EVERY,
             helper: Arc::clone(&helper) as Arc<dyn HelperLocator>,
@@ -3949,6 +3950,7 @@ pub(super) mod runtime {
             lasts: std::time::Duration::ZERO,
         });
         let sources = Arc::new(Sources {
+            host_settings: None,
             process: None,
             process_every: PROCESS_EVERY,
             helper: Arc::new(GatedHelper {
@@ -4072,6 +4074,7 @@ pub(super) mod runtime {
             opened: tokio::sync::Notify::new(),
         });
         let sources = Arc::new(Sources {
+            host_settings: None,
             process: None,
             process_every: PROCESS_EVERY,
             helper: Arc::clone(&locator) as Arc<dyn HelperLocator>,
@@ -4140,6 +4143,7 @@ pub(super) mod runtime {
                 tauri::async_runtime::handle().inner().clone(),
             )),
             Sources {
+                host_settings: None,
                 process: None,
                 process_every: PROCESS_EVERY,
                 helper: Arc::clone(&helper) as Arc<dyn HelperLocator>,
@@ -4265,6 +4269,7 @@ pub(super) mod runtime {
                 tokio::runtime::Handle::current(),
             )),
             Sources {
+                host_settings: None,
                 process: None,
                 process_every: PROCESS_EVERY,
                 helper: Arc::clone(&helper) as Arc<dyn HelperLocator>,
@@ -4656,6 +4661,7 @@ pub(super) mod runtime {
         let source = Arc::new(Scripted::default());
         let watched = Watched::default();
         let sources = Arc::new(Sources {
+            host_settings: None,
             process: None,
             process_every: PROCESS_EVERY,
             helper: Arc::clone(&helper) as Arc<dyn HelperLocator>,
@@ -5594,6 +5600,7 @@ pub(super) mod runtime {
             Arc::clone(&sessions),
             screens,
             Sources {
+                host_settings: None,
                 process: None,
                 process_every: PROCESS_EVERY,
                 helper: Arc::new(NoHelperKnown),

@@ -219,6 +219,9 @@ pub(crate) async fn agent_open_plain(
     let host = request.host.clone();
     let link = super::launch_link(&hosts, &links, &host).await?;
     check_plain_host(&agents, &hosts, &host, request.cli).await?;
+    if let (HostRef::Saved(id), Some(settings)) = (&host, &agents.sources.host_settings) {
+        settings.refresh_rules(id).await;
+    }
     request.mode = super::resolved_host_mode(agents.state_store.as_ref(), &host).await;
     let (preflight_book, folders) = preflight
         .0

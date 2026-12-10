@@ -89,6 +89,16 @@ impl AgentScreens {
         src: &str,
     ) -> Result<Change, RuleBookError> {
         let set = RuleSet::parse(src)?;
+        self.set_parsed_override(host, agent, set)
+    }
+
+    /// Installs a rule file parsed before persisting it on the host.
+    pub fn set_parsed_override(
+        &self,
+        host: HostRef,
+        agent: &str,
+        set: RuleSet,
+    ) -> Result<Change, RuleBookError> {
         self.edit(|book| book.set_override_with(host, agent, set))
     }
 

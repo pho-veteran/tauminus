@@ -311,7 +311,9 @@ export async function linkOpener(): Promise<LinkOpener> {
  */
 export async function settingsClient(storage: Storage | undefined): Promise<SettingsClient> {
   if (import.meta.env.MODE === "e2e") {
-    return (await import("./fake-settings.ts")).fakeSettings(storage);
+    const { fakeSettings, FakeHostPreferences } = await import("./fake-settings.ts");
+    const { fakeHostConnected } = await import("./fake-host-links.ts");
+    return fakeSettings(storage, undefined, new FakeHostPreferences(storage, fakeHostConnected));
   }
   return (await import("./settings.ts")).tauriSettings;
 }

@@ -24,6 +24,7 @@ mod history;
 mod hook_entries;
 mod host_links;
 mod host_opens;
+mod host_settings;
 mod hosts;
 mod import;
 mod inspector;
@@ -1041,7 +1042,16 @@ fn manage_agents<R: tauri::Runtime>(
         saved: helper,
         resources: app.path().resource_dir().ok(),
     });
+    // What an agent pane shows becomes its status: the screen rules, over the
+    // built-in rule sets.
+    let screens = Arc::new(tauminus_agents::AgentScreens::new(
+        tauminus_agents::rules::RuleBook::built_in(),
+        tauri::async_runtime::handle().inner().clone(),
+    ));
+    let host_settings = host_settings::HostSettings::new(saved.cloned(), Arc::clone(&screens));
+    app.manage(host_settings.clone());
     let sources = agents::Sources {
+        host_settings: Some(host_settings),
         process: saved.map(|saved| Arc::clone(saved) as Arc<dyn tauminus_app::ports::ProcessCheck>),
         process_every: agents::PROCESS_EVERY,
         helper,
@@ -1092,12 +1102,6 @@ fn manage_agents<R: tauri::Runtime>(
         }
         hosts::Hosts::Unavailable(_) => runtime,
     };
-    // What an agent pane shows becomes its status: the screen rules, over the
-    // built-in rule sets.
-    let screens = Arc::new(tauminus_agents::AgentScreens::new(
-        tauminus_agents::rules::RuleBook::built_in(),
-        tauri::async_runtime::handle().inner().clone(),
-    ));
     let agent_sessions = Arc::new(tauminus_app::agents::AgentSessions::new(
         runtime,
         Arc::clone(sessions),

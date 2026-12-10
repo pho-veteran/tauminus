@@ -1090,6 +1090,44 @@ impl SshHosts {
         .map_err(unreachable)
     }
 
+    /// Settings may use an authorized live connection, never start a login.
+    pub async fn host_settings_channel(
+        &self,
+        host: &HostRef,
+    ) -> Result<crate::ports::HostSettingsChannel, FolderProblem> {
+        let HostRef::Saved(id) = host else {
+            return Err(FolderProblem::Unreachable("not a saved SSH host".into()));
+        };
+        let acquire = async {
+            let epoch = self.connections.host_epoch(id);
+            let saved = self
+                .logins
+                .live_key(id)
+                .await
+                .map_err(FolderProblem::Unreachable)?;
+            let (key, target) = self
+                .connections
+                .authorized_saved_target_by(&saved, epoch)
+                .map_err(|error| FolderProblem::Unreachable(error.to_string()))?
+                .ok_or_else(|| FolderProblem::Unreachable("not connected".into()))?;
+            let files = open_sftp(
+                &self.exec_channels(id, &target.connection).opens,
+                OpenClass::Regular,
+                &target.connection,
+            )
+            .await
+            .map_err(FolderProblem::Unreachable)?;
+            let fence = self.connections.live_fence(key, epoch, target.connection);
+            fence
+                .hold(&mut || {})
+                .map_err(|_| FolderProblem::Unreachable("host connection changed".into()))?;
+            Ok(crate::ports::HostSettingsChannel { files, fence })
+        };
+        tokio::time::timeout(PROBE_TIMEOUT, acquire)
+            .await
+            .map_err(|_| FolderProblem::TimedOut)?
+    }
+
     async fn home_of(&self, host: &HostRef) -> Result<HostPath, FolderProblem> {
         let family = self.family(host).await?;
         let sftp = self.session(host).await?;

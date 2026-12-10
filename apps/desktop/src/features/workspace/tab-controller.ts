@@ -74,7 +74,7 @@ export class TabController {
     this.#app = app;
     this.#projects = options.projects;
     this.sessionClient = options.sessions;
-    this.#defaultRuntime = options.defaultRuntime ?? (() => "plain");
+    this.#defaultRuntime = options.defaultRuntime;
   }
 
   /** The tab each project showed last, keyed by host and project. */
@@ -83,13 +83,7 @@ export class TabController {
   /** Cancels an active SSH prompt raised by End process if the tab closes or disposes. */
   #cancelClosePrompt: (() => void) | undefined;
 
-  /**
-   * What New terminal makes on a host. No setting stores a host's default
-   * runtime yet (spec 22.2, a host-scope setting), so a window without a
-   * resolver opens a plain terminal. `tmux` makes a detached session and
-   * attaches it.
-   */
-  readonly #defaultRuntime: (hostId: string) => "plain" | "tmux";
+  readonly #defaultRuntime: WorkbenchOptions["defaultRuntime"];
 
   readonly #projects: ProjectsClient | undefined;
 
@@ -208,15 +202,36 @@ export class TabController {
   ): SessionSpec | string {
     const plain = specFor(host);
     if (typeof plain === "string" || plain.kind !== "host") return plain;
-    if ((runtime ?? this.#defaultRuntime(host.id)) !== "tmux") return plain;
-    return this.#newSessionSpec(host, project);
+    const explicit = runtime ?? this.#defaultRuntime?.(host.id);
+    const settings = this.#app.settings.client;
+    if (explicit !== undefined || !settings) {
+      return explicit === "tmux" ? this.#newSessionSpec(host, project) : plain;
+    }
+    return {
+      ...plain,
+      chooseRuntime: async () => {
+        const list = await settings.list(host.id);
+        const current = this.#app.hosts
+          .getSnapshot()
+          .view.hosts.find((item) => item.id === host.id);
+        if (
+          current?.protocol !== "ssh" ||
+          JSON.stringify(current.target) !== JSON.stringify(host.target)
+        ) {
+          throw new Error("The saved host changed before the terminal opened.");
+        }
+        return list.find((row) => row.id === "agents.defaultRuntime")?.value.text === "tmux"
+          ? this.#newSessionSpec(current, project)
+          : undefined;
+      },
+    };
   }
 
   agentRuntime(host: string | null, configured?: string): "plain" | "tmux" {
     if (host === null) return "plain";
     return configured === "plain" || configured === "tmux"
       ? configured
-      : this.#defaultRuntime(host);
+      : (this.#defaultRuntime?.(host) ?? "plain");
   }
 
   openPlainAgent(request: AgentStartView, label: string, hostLabel: string): Opened {

@@ -694,6 +694,36 @@ async fn an_agent_lease_belongs_to_the_captured_host_incarnation() {
 }
 
 #[tokio::test]
+async fn a_settings_channel_cannot_publish_after_its_saved_connection_disconnects() {
+    let rig = connected().await;
+    let channel = rig.hosts.host_settings_channel(&rig.web).await.unwrap();
+    assert!(channel.fence.hold(&mut || {}).is_ok());
+    rig.conn.ended.store(true, Ordering::SeqCst);
+    rig.conn.transport_closed.notify_waiters();
+    assert!(matches!(
+        channel
+            .fence
+            .hold(&mut || panic!("stale settings publication")),
+        Err(crate::ports::Withheld::Stale)
+    ));
+    assert!(rig.hosts.host_settings_channel(&rig.web).await.is_err());
+    let replacement = Arc::new(FakeConn::default());
+    *rig.connector.conn.lock().unwrap() = Arc::clone(&replacement);
+    rig.hosts
+        .connect(&rig.web, Arc::new(NoPrompts))
+        .await
+        .unwrap();
+    let fresh = rig.hosts.host_settings_channel(&rig.web).await.unwrap();
+    assert!(fresh.fence.hold(&mut || {}).is_ok());
+    assert!(matches!(
+        channel
+            .fence
+            .hold(&mut || panic!("reconnected settings publication")),
+        Err(crate::ports::Withheld::Stale)
+    ));
+}
+
+#[tokio::test]
 async fn acknowledged_disable_revokes_a_pending_open_before_its_receiver_is_polled() {
     for success in [false, true] {
         let r = rig();
@@ -2737,6 +2767,10 @@ async fn opening_the_dialog_on_a_host_that_is_not_connected_never_logs_in_until_
         r.entries("/srv", &[("app", EntryKind::Dir)]);
         let srv = path(OsFamily::Posix, "/srv");
         let not_connected = || FolderProblem::Unreachable("not connected".into());
+        assert!(matches!(
+            r.hosts.host_settings_channel(&r.web).await,
+            Err(FolderProblem::Unreachable(why)) if why == "not connected"
+        ));
         assert_eq!(r.hosts.family(&r.web).await, Err(not_connected()));
         assert!(matches!(
             r.hosts.home(&r.web).await,

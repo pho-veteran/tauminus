@@ -22,8 +22,23 @@ const entries: Readonly<Record<string, readonly [string, string]>> = {
   "notify.mute": ["Tắt thông báo của máy chủ", "Tắt thông báo cho máy chủ đã chọn."],
   "agents.defaultRuntime": [
     "Môi trường chạy mặc định",
-    "Chọn cách chạy phiên tác nhân mới trên máy chủ này.",
+    "Chọn cách chạy dòng lệnh và phiên tác nhân mới trên máy chủ này.",
   ],
+  ...Object.fromEntries(
+    Object.entries({
+      "claude-code": "Claude Code",
+      codex: "Codex",
+      opencode: "OpenCode",
+      "gemini-cli": "Gemini CLI",
+      custom: "Lệnh tùy chỉnh",
+    }).map(([cli, name]) => [
+      "agents.screenRules." + cli,
+      [
+        "Quy tắc màn hình " + name,
+        "Nhập bộ quy tắc TOML cho " + cli + ". Xóa nội dung để dùng quy tắc tích hợp.",
+      ] as const,
+    ]),
+  ),
   "agents.customExecutable": [
     "Lệnh tùy chỉnh",
     "Đường dẫn đầy đủ tới tệp thực thi trên máy chủ. Để trống để ẩn lệnh tùy chỉnh trong Thẻ mới.",

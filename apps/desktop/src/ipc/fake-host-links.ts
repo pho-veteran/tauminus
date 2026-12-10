@@ -88,6 +88,10 @@ function restored(link: FakeLink): void {
   );
 }
 
+/** A host-owned setting can use only a connected fake host. */
+export const fakeHostConnected = (host: string): boolean =>
+  connectionOf(linkFor(host)) === "connected";
+
 export const fakeHostLinks: HostLinkClient = {
   subscribe(id, listener) {
     const link = linkFor(id);

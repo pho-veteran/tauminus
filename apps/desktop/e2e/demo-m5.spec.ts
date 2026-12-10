@@ -12,8 +12,8 @@ test("M5 keeps the agent across detach, answers its question and opens its compl
   test.slow();
   await page.addInitScript(() => {
     localStorage.setItem(
-      "e2e.tauminus.settings",
-      JSON.stringify({ hosts: { demo: { "agents.defaultRuntime": "tmux" } } }),
+      "e2e.tauminus.host-settings.demo",
+      JSON.stringify({ "agents.defaultRuntime": "tmux" }),
     );
     globalThis.tauminusSeed = {
       groups: [],

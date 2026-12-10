@@ -34,7 +34,7 @@ interface RowProps {
   /** `undefined` when the store has no such setting. */
   view: SettingView | undefined;
   /** The scope's host, when the scope is Host. */
-  host: { id: string; name: string } | undefined;
+  host: { id: string; name: string; online?: boolean | undefined } | undefined;
   /** The value typed and not applied yet. */
   pending: SettingValue | undefined;
   error: string | undefined;
@@ -59,6 +59,20 @@ export function SettingRow({
   const t = useUiText();
   const controlId = useId();
   const noteId = useId();
+  if (entry.storedOnHost && (!host || host.online === false || !view)) {
+    return (
+      <div className="tm-set-row">
+        <div className="tm-set-text">
+          <span className="tm-set-label">{entry.label}</span>
+          <p className="tm-set-desc">{entry.description}</p>
+          <p className="tm-set-meta">
+            {t("Stored on the host")} ·{" "}
+            {t(host ? "Connect to read or change this setting." : "Select a connected SSH host.")}
+          </p>
+        </div>
+      </div>
+    );
+  }
   if (!view) {
     return (
       <div className="tm-set-row">
@@ -72,7 +86,7 @@ export function SettingRow({
   }
   const current = settingFromSpec(view.value);
   const shown = pending ?? current;
-  const inherited = host !== undefined && view.source !== "host";
+  const inherited = !entry.storedOnHost && host !== undefined && view.source !== "host";
   const selectHost = entry.id === "notify.mute" && host === undefined;
   const lockReason = selectHost
     ? "Select a host scope to mute it."
@@ -128,6 +142,18 @@ export function SettingRow({
         />
       );
     }
+    if (entry.storedOnHost && kind.type === "text") {
+      return (
+        <textarea
+          id={controlId}
+          aria-describedby={noteId}
+          rows={5}
+          spellCheck={false}
+          value={String(shown)}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        />
+      );
+    }
     return (
       <TextControl
         id={controlId}
@@ -150,11 +176,21 @@ export function SettingRow({
         <p className="tm-set-desc">{entry.description}</p>
         <p id={noteId} className="tm-set-meta">
           <span>
-            {host?.name && view.source === "host"
-              ? sourceNote(view, host.name)
-              : t(sourceNote(view, host?.name))}
+            {entry.storedOnHost
+              ? t("Stored on the host")
+              : host?.name && view.source === "host"
+                ? sourceNote(view, host.name)
+                : t(sourceNote(view, host?.name))}
           </span>
-          <span>{t(view.device || view.localOnly ? "This device only" : "Syncs")}</span>
+          <span>
+            {t(
+              entry.storedOnHost
+                ? "Shared by connected devices"
+                : view.device || view.localOnly
+                  ? "This device only"
+                  : "Syncs",
+            )}
+          </span>
           <span>{t(EFFECT[view.apply])}</span>
           {pending !== undefined ? <span className="tm-set-pending">Not applied yet</span> : null}
           {missing ? (
@@ -171,7 +207,13 @@ export function SettingRow({
       </div>
       <div className="tm-set-ctl">
         {control}
-        {host ? (
+        {entry.storedOnHost ? (
+          view.source === "host" && (
+            <Button size="sm" onClick={onUseApp}>
+              {t("Reset on host")}
+            </Button>
+          )
+        ) : host ? (
           inherited ? (
             <Button size="sm" onClick={onOverride}>
               Override for {host.name}

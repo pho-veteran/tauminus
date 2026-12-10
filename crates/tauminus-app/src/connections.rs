@@ -533,6 +533,31 @@ pub struct Connections {
     gates: Mutex<HashMap<HostId, Arc<HostGate>>>,
 }
 
+struct LiveConnectionFence {
+    connections: Arc<Connections>,
+    key: LiveKey,
+    epoch: u64,
+    connection: Arc<dyn SshConnection>,
+}
+
+impl crate::ports::QueueFence for LiveConnectionFence {
+    fn hold(&self, queue: &mut dyn FnMut()) -> Result<(), crate::ports::Withheld> {
+        self.connections
+            .with_authorized_live(&self.key, self.epoch, |live| {
+                let target = live.authorized_target(&self.key)?;
+                if !Arc::ptr_eq(&target.connection, &self.connection) || !self.connection.is_open()
+                {
+                    return None;
+                }
+                queue();
+                Some(())
+            })
+            .ok()
+            .flatten()
+            .ok_or(crate::ports::Withheld::Stale)
+    }
+}
+
 pub(crate) struct HostGate {
     slots: Arc<Semaphore>,
     pub(crate) dialing: tokio::sync::Mutex<()>,
@@ -816,6 +841,20 @@ impl Connections {
             return Err(ConnectError::HostDisabled);
         }
         Ok(())
+    }
+
+    pub(crate) fn live_fence(
+        self: &Arc<Self>,
+        key: LiveKey,
+        epoch: u64,
+        connection: Arc<dyn SshConnection>,
+    ) -> Arc<dyn crate::ports::QueueFence> {
+        Arc::new(LiveConnectionFence {
+            connections: Arc::clone(self),
+            key,
+            epoch,
+            connection,
+        })
     }
 
     /// Effective target metadata of a compatible, currently authorized live lease.

@@ -193,6 +193,8 @@ export function SettingsDialog({
   const groupContent = useRef<HTMLDivElement>(null);
   const [group, setGroup] = useState<GroupId>(initialGroup ?? "appearance");
   const [hostId, setHostId] = useState<string | undefined>(initialHost);
+  const host = hostId === undefined ? undefined : hosts.find((h) => h.id === hostId);
+  const online = host?.ssh === false ? false : host?.online;
   const [query, setQuery] = useState("");
   const [highlightDraft, setHighlightDraft] = useState<HighlightDraft>();
   const highlightDirty = hasHighlightEdits(highlightDraft);
@@ -296,7 +298,7 @@ export function SettingsDialog({
   // a late answer, a retry left behind or a read of the scope the person left
   // is dropped.
   useEffect(() => {
-    const mine = { host: hostId, attempt };
+    const mine = { host: hostId, attempt, online };
     newest.current = mine;
     const show = (list: SettingView[]) => {
       setFailed(undefined);
@@ -330,15 +332,15 @@ export function SettingsDialog({
     return () => {
       newest.current = undefined;
     };
-  }, [client, hostId, attempt, inflight, live, newest, revisions, chain]);
+  }, [client, hostId, online, attempt, inflight, live, newest, revisions, chain]);
 
-  const host = hostId === undefined ? undefined : hosts.find((h) => h.id === hostId);
-  const hostScope = host && hostId !== undefined ? { id: hostId, name: host.name } : undefined;
+  const hostScope =
+    host && hostId !== undefined ? { id: hostId, name: host.name, online } : undefined;
   const byId = useMemo(() => new Map((views ?? []).map((v) => [v.id, v])), [views]);
 
   /** Whether the entry can take a value in this scope. */
   const scopable = (entry: Entry): boolean => {
-    if (hostId === undefined) return true;
+    if (entry.storedOnHost || hostId === undefined) return true;
     return byId.get(entry.id)?.host === true;
   };
 

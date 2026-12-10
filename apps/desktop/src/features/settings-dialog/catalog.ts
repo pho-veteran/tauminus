@@ -30,6 +30,7 @@ export interface Entry {
   readonly description: string;
   /** Extra words the search matches besides the label, description and group. */
   readonly keywords?: string;
+  readonly storedOnHost?: boolean;
   /** Display text of a choice, by value. A value without one shows as is. */
   readonly optionLabels?: Readonly<Record<string, string>>;
   /** Choices that cannot be picked yet, by value, with the reason. */
@@ -144,9 +145,23 @@ export const CATALOG: readonly Entry[] = [
     id: "agents.defaultRuntime",
     group: "agents",
     label: "Default runtime",
-    description: "Choose how new agent sessions run on this host.",
+    description: "Choose how new terminals and agent sessions run on this host.",
+    storedOnHost: true,
     optionLabels: { plain: "Plain PTY", tmux: "tmux" },
   },
+  ...Object.entries({
+    "claude-code": "Claude Code",
+    codex: "Codex",
+    opencode: "OpenCode",
+    "gemini-cli": "Gemini CLI",
+    custom: "Custom command",
+  }).map(([cli, name]): Entry => ({
+    id: `agents.screenRules.${cli}`,
+    group: "agents",
+    label: `${name} screen rules`,
+    description: `Enter a TOML rule set for ${cli}. Clear it to use the built-in rules.`,
+    storedOnHost: true,
+  })),
   {
     id: "agents.customExecutable",
     group: "agents",

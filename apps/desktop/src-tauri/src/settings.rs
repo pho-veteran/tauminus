@@ -23,7 +23,9 @@ use tauminus_domain::settings::{
 };
 use tauri::State;
 
+use crate::host_settings::HostSettings;
 use crate::ipc::{CommandError, ErrorCode};
+use tauminus_domain::settings::HostPreference;
 
 /// The settings book, or why it could not be opened. A file at a newer
 /// version or one that does not parse is kept as it is and reported; the
@@ -81,7 +83,7 @@ impl From<SettingsBookError> for CommandError {
 /// out, so the generated type is a plain `number`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub(crate) struct Whole(f64);
+pub(crate) struct Whole(pub(crate) f64);
 
 impl Type for Whole {
     fn definition(_: &mut specta::Types) -> DataType {
@@ -298,7 +300,7 @@ fn host_id(host: &str) -> Result<HostId, CommandError> {
     HostId::parse(host).map_err(invalid)
 }
 
-fn list_for(book: &SettingsBook, host: Option<&HostId>) -> Vec<SettingView> {
+pub(crate) fn list_for(book: &SettingsBook, host: Option<&HostId>) -> Vec<SettingView> {
     book.entries(host).iter().map(view_of).collect()
 }
 
@@ -308,11 +310,12 @@ fn list_for(book: &SettingsBook, host: Option<&HostId>) -> Vec<SettingView> {
 #[specta::specta]
 pub(crate) async fn settings_list(
     settings: State<'_, Settings>,
+    remote: State<'_, HostSettings>,
     host: Option<String>,
 ) -> Result<Vec<SettingView>, CommandError> {
     let book = settings.book()?;
     let host = host.as_deref().map(host_id).transpose()?;
-    Ok(list_for(book, host.as_ref()))
+    remote.list(book, host.as_ref()).await
 }
 
 /// Every override that hosts hold, in one call: what a terminal needs to
@@ -435,6 +438,7 @@ pub(crate) async fn settings_reset(
 #[specta::specta]
 pub(crate) async fn settings_override(
     settings: State<'_, Settings>,
+    remote: State<'_, HostSettings>,
     hosts: State<'_, crate::hosts::Hosts>,
     host: String,
     id: String,
@@ -449,9 +453,16 @@ pub(crate) async fn settings_override(
             format!("no saved host {host}"),
         ));
     }
-    book.write(&Scope::Host(host.clone()), &id, from_spec(value)?)
-        .await?;
-    Ok(list_for(book, Some(&host)))
+    if let Some(key) = HostPreference::from_id(&id) {
+        let SettingValueSpec::Text(text) = value else {
+            return Err(invalid("The host setting requires a text value"));
+        };
+        remote.write(&host, key, &text).await?;
+    } else {
+        book.write(&Scope::Host(host.clone()), &id, from_spec(value)?)
+            .await?;
+    }
+    remote.list(book, Some(&host)).await
 }
 
 /// Removes a host's override, so the host inherits the App value again.
@@ -459,13 +470,18 @@ pub(crate) async fn settings_override(
 #[specta::specta]
 pub(crate) async fn settings_clear_override(
     settings: State<'_, Settings>,
+    remote: State<'_, HostSettings>,
     host: String,
     id: String,
 ) -> Result<Vec<SettingView>, CommandError> {
     let book = settings.book()?;
     let host = host_id(&host)?;
-    book.clear_override(&host, &id).await?;
-    Ok(list_for(book, Some(&host)))
+    if let Some(key) = HostPreference::from_id(&id) {
+        remote.write(&host, key, "").await?;
+    } else {
+        book.clear_override(&host, &id).await?;
+    }
+    remote.list(book, Some(&host)).await
 }
 
 /// Resets one group in one scope: the App scope when `host` is absent, else
@@ -474,6 +490,7 @@ pub(crate) async fn settings_clear_override(
 #[specta::specta]
 pub(crate) async fn settings_reset_group(
     settings: State<'_, Settings>,
+    remote: State<'_, HostSettings>,
     files: State<'_, Arc<Files>>,
     vault: State<'_, Arc<Vault>>,
     history: State<'_, Arc<tauminus_app::history::History>>,
@@ -483,9 +500,14 @@ pub(crate) async fn settings_reset_group(
     let book = settings.book()?;
     let host = host.as_deref().map(host_id).transpose()?;
     let scope = host.clone().map_or(Scope::App, Scope::Host);
+    if let Some(host) = &host
+        && group == "agents"
+    {
+        remote.reset_group(host).await?;
+    }
     book.reset_group(&scope, &group).await?;
     apply_runtime_settings(book, &files, &vault, &history).await?;
-    Ok(list_for(book, host.as_ref()))
+    remote.list(book, host.as_ref()).await
 }
 
 /// Imports the old webview keys once. The webview deletes exactly the keys

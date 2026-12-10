@@ -98,6 +98,8 @@ export type SessionSpec =
       label: string;
       target: SshTargetSpec | null;
       plain?: boolean;
+      /** Consult the connected host only for an explicit new terminal, before opening it. */
+      chooseRuntime?: () => Promise<Extract<SessionSpec, { kind: "runtime-new" }> | undefined>;
       project?: string;
       folder?: string;
       /** A restored project shell must actually enter its saved directory. */

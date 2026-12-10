@@ -31,6 +31,55 @@ export interface FakeDefinition {
 
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 
+/** Host-side storage shared only by clients connected to the same fake SSH account. */
+export class FakeHostPreferences {
+  readonly hosts = new Map<string, Map<string, string>>();
+  readonly offline = new Set<string>();
+
+  readonly #storage: Storage | undefined;
+  readonly #connected: (host: string) => boolean;
+
+  constructor(storage?: Storage, connected: (host: string) => boolean = () => true) {
+    this.#storage = storage;
+    this.#connected = connected;
+  }
+
+  online(host: string): boolean {
+    return !this.offline.has(host) && this.#connected(host);
+  }
+
+  save(host: string, values: Map<string, string>): void {
+    this.#storage?.setItem(
+      "e2e.tauminus.host-settings." + host,
+      JSON.stringify(Object.fromEntries(values)),
+    );
+  }
+
+  read(host: string): Map<string, string> {
+    if (!this.online(host)) throw new Error("Connect to this host first.");
+    if (this.#storage) {
+      const record: unknown = JSON.parse(
+        this.#storage.getItem("e2e.tauminus.host-settings." + host) ?? "{}",
+      );
+      if (!record || typeof record !== "object" || Array.isArray(record)) return new Map();
+      return new Map(
+        Object.entries(record).flatMap(([key, value]: [string, unknown]) =>
+          typeof value === "string" ? [[key, value] as const] : [],
+        ),
+      );
+    }
+    let values = this.hosts.get(host);
+    if (!values) {
+      values = new Map();
+      this.hosts.set(host, values);
+    }
+    return values;
+  }
+}
+
+const hostPreference = (id: string): boolean =>
+  id === "agents.defaultRuntime" || id.startsWith("agents.screenRules.");
+
 /** The settings of the backend's registry. */
 const notice = (id: string, value: boolean, host: boolean, device = false): FakeDefinition => ({
   id,
@@ -63,6 +112,15 @@ export const BUILTIN_DEFINITIONS: readonly FakeDefinition[] = [
     host: true,
     device: false,
   },
+  ...["claude-code", "codex", "opencode", "gemini-cli", "custom"].map((cli): FakeDefinition => ({
+    id: "agents.screenRules." + cli,
+    group: "agents",
+    kind: { type: "text", max: 16384 },
+    default: "",
+    apply: "apply",
+    host: true,
+    device: false,
+  })),
   {
     id: "agents.customExecutable",
     check: "agentExecutable",
@@ -627,6 +685,7 @@ function run<T>(work: () => T): Promise<T> {
 export function fakeSettings(
   storage?: Storage,
   definitions: readonly FakeDefinition[] = BUILTIN_DEFINITIONS,
+  preferences = new FakeHostPreferences(),
 ): SettingsClient {
   const state = load(storage);
   const byId = new Map(definitions.map((d) => [d.id, d]));
@@ -652,31 +711,40 @@ export function fakeSettings(
     return app !== undefined && fits(def.kind, app, def.check) ? app : def.default;
   };
   const view = (host: string | undefined): SettingView[] =>
-    definitions.map((def) => {
-      // A stored value that no longer fits reads as absent, as in the backend.
-      const held = (value: SettingValue | undefined) =>
-        value !== undefined && fits(def.kind, value, def.check) ? value : undefined;
-      const own = def.host && host !== undefined ? held(state.hosts[host]?.[def.id]) : undefined;
-      const app = held(state.app[def.id]);
-      const [value, source] =
-        own !== undefined
-          ? ([own, "host"] as const)
-          : app !== undefined
-            ? ([app, def.device ? "device" : "app"] as const)
-            : ([def.default, "default"] as const);
-      return {
-        id: def.id,
-        group: def.group,
-        kind: def.kind,
-        apply: def.apply,
-        host: def.host,
-        device: def.device,
-        localOnly: def.device || def.id.startsWith("agents."),
-        default: toSpec(def.default),
-        value: toSpec(value),
-        source,
-      };
-    });
+    definitions
+      .filter((def) => !hostPreference(def.id) || (host !== undefined && preferences.online(host)))
+      .map((def) => {
+        // A stored value that no longer fits reads as absent, as in the backend.
+        const held = (value: SettingValue | undefined) =>
+          value !== undefined && fits(def.kind, value, def.check) ? value : undefined;
+        const own =
+          def.host && host !== undefined
+            ? held(
+                hostPreference(def.id)
+                  ? preferences.read(host).get(def.id)
+                  : state.hosts[host]?.[def.id],
+              )
+            : undefined;
+        const app = hostPreference(def.id) ? undefined : held(state.app[def.id]);
+        const [value, source] =
+          own !== undefined
+            ? ([own, "host"] as const)
+            : app !== undefined
+              ? ([app, def.device ? "device" : "app"] as const)
+              : ([def.default, "default"] as const);
+        return {
+          id: def.id,
+          group: def.group,
+          kind: def.kind,
+          apply: def.apply,
+          host: def.host,
+          device: def.device,
+          localOnly: !hostPreference(def.id) && (def.device || def.id.startsWith("agents.")),
+          default: toSpec(def.default),
+          value: toSpec(value),
+          source,
+        };
+      });
   return {
     list: (host) => run(() => view(host)),
     overrides: () =>
@@ -684,13 +752,16 @@ export function fakeSettings(
         Object.entries(state.hosts).flatMap(([host, record]) => {
           const values = Object.entries(record).flatMap(([id, value]) => {
             const def = byId.get(id);
-            return def?.host && fits(def.kind, value, def.check) ? [{ id, value }] : [];
+            return !hostPreference(id) && def?.host && fits(def.kind, value, def.check)
+              ? [{ id, value }]
+              : [];
           });
           return values.length > 0 ? [{ host, values }] : [];
         }),
       ),
     set: (id, value) =>
       run(() => {
+        if (hostPreference(id)) throw new Error("Select a connected host.");
         checked(definition(id), value);
         state.app[id] = value;
         save();
@@ -698,6 +769,7 @@ export function fakeSettings(
       }),
     setIf: (id, expected, value) =>
       run(() => {
+        if (hostPreference(id)) throw new Error("Select a connected host.");
         const def = definition(id);
         if (value !== undefined) checked(def, value);
         // The comparison and the write run in one step, as under the backend's writer lock.
@@ -714,6 +786,7 @@ export function fakeSettings(
       }),
     reset: (id) =>
       run(() => {
+        if (hostPreference(id)) throw new Error("Select a connected host.");
         definition(id);
         delete state.app[id];
         save();
@@ -724,6 +797,14 @@ export function fakeSettings(
         const def = definition(id);
         if (!def.host) throw new Error(`${id} is not overridable per host`);
         checked(def, value);
+        if (hostPreference(id)) {
+          const remote = preferences.read(host);
+          if (typeof value !== "string") throw new Error("Expected a text value.");
+          if (value === "") remote.delete(id);
+          else remote.set(id, value);
+          preferences.save(host, remote);
+          return view(host);
+        }
         (state.hosts[host] ??= {})[id] = value;
         save();
         return view(host);
@@ -731,6 +812,12 @@ export function fakeSettings(
     clearOverride: (host, id) =>
       run(() => {
         if (!definition(id).host) throw new Error(`${id} is not overridable per host`);
+        if (hostPreference(id)) {
+          const remote = preferences.read(host);
+          remote.delete(id);
+          preferences.save(host, remote);
+          return view(host);
+        }
         const record = state.hosts[host];
         if (record) {
           delete record[id];
@@ -743,6 +830,11 @@ export function fakeSettings(
       run(() => {
         const members = definitions.filter((d) => d.group === group);
         if (members.length === 0) throw new Error(`no group ${group}`);
+        if (group === "agents" && host !== undefined) {
+          const remote = preferences.read(host);
+          remote.clear();
+          preferences.save(host, remote);
+        }
         for (const def of members) {
           if (host === undefined) delete state.app[def.id];
           else if (def.host) delete state.hosts[host]?.[def.id];

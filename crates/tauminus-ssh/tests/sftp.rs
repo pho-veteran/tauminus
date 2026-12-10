@@ -122,6 +122,128 @@ async fn setup_with_config(extra: Vec<String>) -> Option<Setup> {
 }
 
 #[tokio::test]
+async fn two_ssh_clients_share_host_runtime_and_screen_rule_overrides() {
+    use tauminus_domain::agent_launch::AgentCli;
+    use tauminus_domain::settings::HostPreference;
+
+    let login_dir = Scratch::new("host-settings");
+    let subsystem = format!("internal-sftp -d {}", login_dir.0.display());
+    let Some(first) = setup_with(&subsystem).await else {
+        return;
+    };
+    let (_connection, second) = first.again().await;
+    let runtime = HostPreference::Runtime;
+    let rules = HostPreference::ScreenRules(AgentCli::Codex);
+    let source = "format = 1\nagent = 'codex'\nversion = 1\nrule = []\n";
+    assert_eq!(
+        first.sftp.read_host_preference(runtime).await.unwrap(),
+        None
+    );
+    first
+        .sftp
+        .write_host_preference(runtime, b"tmux", None)
+        .await
+        .unwrap();
+    first
+        .sftp
+        .write_host_preference(rules, source.as_bytes(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(login_dir.path(&runtime.file())).unwrap(),
+        b"tmux"
+    );
+    assert_eq!(
+        second
+            .read_host_preference(runtime)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("tmux")
+    );
+    assert_eq!(
+        second.read_host_preference(rules).await.unwrap().as_deref(),
+        Some(source)
+    );
+    second
+        .write_host_preference(rules, b"", None)
+        .await
+        .unwrap();
+    assert_eq!(first.sftp.read_host_preference(rules).await.unwrap(), None);
+    assert_eq!(
+        first
+            .sftp
+            .read_host_preference(runtime)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("tmux")
+    );
+}
+
+#[tokio::test]
+async fn interrupted_openssh_settings_save_keeps_the_last_published_value() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tauminus_app::ports::{QueueFence, Withheld};
+    use tauminus_domain::settings::HostPreference;
+
+    struct DisconnectAfterWrite<'a> {
+        connection: &'a dyn SshConnection,
+        requests: AtomicUsize,
+    }
+    impl QueueFence for DisconnectAfterWrite<'_> {
+        fn hold(&self, queue: &mut dyn FnMut()) -> Result<(), Withheld> {
+            // The private stage's OPEN and its single WRITE have both been
+            // acknowledged. Disconnect the real transport before publication.
+            if self.requests.fetch_add(1, Ordering::SeqCst) == 2 {
+                self.connection.link().unwrap().disconnect();
+                return Err(Withheld::Stale);
+            }
+            queue();
+            Ok(())
+        }
+    }
+
+    let login = Scratch::new("interrupted-host-settings");
+    let subsystem = format!("internal-sftp -d {}", login.0.display());
+    let Some(first) = setup_with(&subsystem).await else {
+        return;
+    };
+    let key = HostPreference::Runtime;
+    first
+        .sftp
+        .write_host_preference(key, b"plain", None)
+        .await
+        .unwrap();
+    let fence = DisconnectAfterWrite {
+        connection: first.connection.as_ref(),
+        requests: AtomicUsize::new(0),
+    };
+    assert!(matches!(
+        first
+            .sftp
+            .write_host_preference(key, b"tmux", Some(&fence))
+            .await,
+        Err(SftpError::Cancelled)
+    ));
+    tokio::time::timeout(Duration::from_secs(5), first.connection.closed())
+        .await
+        .unwrap();
+    assert!(!first.connection.is_open());
+    assert_eq!(std::fs::read(login.path(&key.file())).unwrap(), b"plain");
+    let (_next_connection, second) = first.again().await;
+    assert_eq!(
+        second.read_host_preference(key).await.unwrap().as_deref(),
+        Some("plain")
+    );
+    second
+        .write_host_preference(key, b"tmux", None)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(login.path(&key.file())).unwrap(), b"tmux");
+}
+
+#[tokio::test]
 async fn project_fs_contract_against_openssh() {
     let Some(setup) = setup().await else { return };
     let fs = setup.connection.open_project_fs().await.unwrap();

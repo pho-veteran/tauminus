@@ -703,6 +703,84 @@ impl Sftp {
         Ok(entry(base_name(path).to_owned(), &attrs))
     }
 
+    async fn publish_preference(
+        &self,
+        key: tauminus_domain::settings::HostPreference,
+        bytes: &[u8],
+        fence: Option<&dyn tauminus_app::ports::QueueFence>,
+    ) -> Result<(), SftpError> {
+        use russh_sftp::protocol::OpenFlags;
+        async fn send<T>(
+            fence: Option<&dyn tauminus_app::ports::QueueFence>,
+            request: impl Future<Output = Result<T, RawError>>,
+        ) -> Result<T, SftpError> {
+            tauminus_app::ports::submit(fence, request)
+                .await
+                .map_err(|_| SftpError::Cancelled)?
+                .map_err(server_error)
+        }
+
+        if bytes.len() > tauminus_domain::settings::MAX_VALUE_BYTES {
+            return Err(SftpError::Server("Host setting is too large".into()));
+        }
+        let target = key.file();
+        let existing = self.snapshot_metadata(&target).await?;
+        if existing
+            .as_ref()
+            .is_some_and(|meta| meta.kind != EntryKind::File)
+        {
+            return Err(SftpError::Server(
+                "The host setting is not a regular file".into(),
+            ));
+        }
+        if existing.is_some() && !self.posix_rename {
+            return Err(SftpError::Server(
+                "The host cannot atomically replace its settings".into(),
+            ));
+        }
+        let stage = format!(".tauminus-setting-{:032x}.tmp", rand::random::<u128>());
+        let opened = send(
+            fence,
+            self.raw.open(
+                stage.as_str(),
+                OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE,
+                FileAttributes {
+                    permissions: Some(0o600),
+                    ..FileAttributes::default()
+                },
+            ),
+        )
+        .await?;
+        let cleanup = transfer::OpenGuard::new(self, Some(&stage));
+        let handle = transfer::OpenGuard::new(self, None);
+        handle.set_handle(&opened.handle);
+        let mut offset = 0u64;
+        for chunk in bytes.chunks(self.write_len.max(1) as usize) {
+            send(
+                fence,
+                self.raw
+                    .write(opened.handle.as_str(), offset, chunk.to_vec()),
+            )
+            .await?;
+            offset += chunk.len() as u64;
+        }
+        if self.fsync {
+            send(fence, self.raw.fsync(opened.handle.as_str())).await?;
+        }
+        self.raw
+            .close(opened.handle.as_str())
+            .await
+            .map_err(server_error)?;
+        handle.disarm();
+        if existing.is_some() {
+            send(fence, self.posix_rename(&stage, &target)).await?;
+        } else {
+            send(fence, self.raw.rename(stage.as_str(), target.as_str())).await?;
+        }
+        cleanup.disarm();
+        Ok(())
+    }
+
     async fn rename_over(&self, from: &str, to: &str) -> Result<(), SftpError> {
         if self.posix_rename {
             return self.posix_rename(from, to).await.map_err(server_error);
@@ -738,6 +816,15 @@ impl Sftp {
 }
 
 impl SftpPort for Sftp {
+    fn write_host_preference<'a>(
+        &'a self,
+        key: tauminus_domain::settings::HostPreference,
+        bytes: &'a [u8],
+        fence: Option<&'a dyn tauminus_app::ports::QueueFence>,
+    ) -> BoxFuture<'a, Result<(), SftpError>> {
+        Box::pin(self.publish_preference(key, bytes, fence))
+    }
+
     fn replacement_supported<'a>(&'a self, parent: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(self.can_replace_in(parent))
     }

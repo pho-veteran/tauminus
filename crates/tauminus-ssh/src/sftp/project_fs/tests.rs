@@ -2381,6 +2381,45 @@ async fn connect(peer: Peer) -> SftpProjectFs {
     fs
 }
 
+#[tokio::test]
+async fn settings_publication_refuses_when_the_connected_host_changes() {
+    use tauminus_domain::settings::HostPreference;
+    let key = HostPreference::Runtime;
+    let mut peer = Peer::new(true, true);
+    let mut previous = Node::new(0o100_600);
+    previous.data = b"plain".to_vec();
+    peer.files.insert(key.file(), previous);
+    let closing = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    peer.hold_close = Some((Arc::clone(&closing), Arc::clone(&release)));
+    let renames = Arc::clone(&peer.rename_calls);
+    let removed = Arc::clone(&peer.removed);
+    let files = connect_sftp(peer).await;
+    let gate = Gate(AtomicBool::new(true));
+    let saving = files.write_host_preference(key, b"tmux", Some(&gate));
+    let disconnect = async {
+        // The server has written and synced the private stage. Its close reply
+        // is still outstanding when the connection's permission is withdrawn.
+        closing.notified().await;
+        gate.0.store(false, Ordering::SeqCst);
+        release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(saving, disconnect)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(result, Err(SftpError::Cancelled)));
+    assert_eq!(renames.load(Ordering::SeqCst), 0);
+    tokio::time::timeout(std::time::Duration::from_secs(5), removed.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        files.read_host_preference(key).await.unwrap().as_deref(),
+        Some("plain")
+    );
+}
+
 async fn connect_sftp(peer: Peer) -> Sftp {
     let (client, server) = tokio::io::duplex(128 * 1024);
     tokio::spawn(server::run(server, peer));

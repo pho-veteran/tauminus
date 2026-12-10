@@ -10,7 +10,7 @@ import "@/design/primitives.css";
 import { settingFromSpec } from "@/ipc/index.ts";
 import { FakeAgents } from "@/ipc/fake-agents.ts";
 import type { PreflightClient } from "@/ipc/index.ts";
-import { fakeSettings } from "@/ipc/fake-settings.ts";
+import { FakeHostPreferences, fakeSettings } from "@/ipc/fake-settings.ts";
 
 import { SettingsController, SettingsMount } from "./controller.tsx";
 import { SettingsHub } from "./hub.ts";
@@ -77,6 +77,54 @@ function rowButton(label: string, text: string): HTMLElement {
 function dialogs(): number {
   return document.querySelectorAll('[role="dialog"]').length;
 }
+
+it("stores runtime and screen rules on the connected host and refuses edits while offline", async () => {
+  const remote = new FakeHostPreferences();
+  const client = fakeSettings(undefined, undefined, remote);
+  const other = fakeSettings(undefined, undefined, remote);
+  const host = { id: "shell", name: "Build host", online: true, ssh: true };
+  const mount = (online: boolean, connection = client) =>
+    render(
+      <SettingsDialog
+        client={connection}
+        hosts={[{ ...host, online }]}
+        host={host.id}
+        group="agents"
+        onClose={() => undefined}
+      />,
+    );
+  const first = await mount(true);
+  await first.getByRole("button", { name: "Default runtime", exact: true }).click();
+  await first.getByRole("option", { name: "tmux", exact: true }).click();
+  const rules = 'format = 1\nagent = "codex"\nversion = 2\nrule = []';
+  await first.getByRole("textbox", { name: "Codex screen rules", exact: true }).fill(rules);
+  await first.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => value(other, "agents.defaultRuntime", host.id)).toBe("tmux");
+  await expect.poll(() => value(other, "agents.screenRules.codex", host.id)).toBe(rules);
+  expect(await value(other, "agents.defaultRuntime", "other-host")).toBe("plain");
+  expect(await value(other, "agents.defaultRuntime")).toBeUndefined();
+  await first.unmount();
+  const second = await mount(true, other);
+  await expect
+    .element(second.getByRole("textbox", { name: "Codex screen rules" }))
+    .toHaveValue(rules);
+  await expect
+    .element(second.getByText("Stored on the host", { exact: true }).first())
+    .toBeVisible();
+  await second.unmount();
+  remote.offline.add(host.id);
+  const offline = await mount(false);
+  await expect.element(offline.getByText(/Connect to read or change/).first()).toBeVisible();
+  await expect
+    .element(offline.getByRole("textbox", { name: "Codex screen rules" }))
+    .not.toBeInTheDocument();
+  await expect(other.override(host.id, "agents.defaultRuntime", "plain")).rejects.toThrow(
+    "Connect",
+  );
+  await offline.unmount();
+  remote.offline.delete(host.id);
+  expect(await value(client, "agents.defaultRuntime", host.id)).toBe("tmux");
+});
 
 it("changes the interface language and restores it in a new settings client", async () => {
   const client = fakeSettings(sessionStorage);

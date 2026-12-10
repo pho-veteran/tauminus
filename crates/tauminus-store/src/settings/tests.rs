@@ -51,7 +51,7 @@ async fn plaintext_settings_shape_has_only_reviewed_fields() {
 
     // A new registered credential setting would otherwise appear in both the writer and its fixture.
     let reviewed: BTreeSet<_> = "
-        agents.defaultRuntime agents.claudeArgs agents.codexArgs agents.opencodeArgs
+        agents.claudeArgs agents.codexArgs agents.opencodeArgs
         agents.geminiArgs agents.customArgs agents.customExecutable
         notify.input notify.completed notify.failed notify.interrupted notify.transfer
         notify.connection notify.install notify.sound notify.os notify.quiet notify.mute

@@ -3967,8 +3967,9 @@ export class TerminalController {
       trial || (this.#spec.kind === "local" && this.#spec.folder !== undefined)
         ? undefined
         : this.#checkRestoreFolder;
+    const chooseRuntime = this.#spec.kind === "host" ? this.#spec.chooseRuntime : undefined;
     const sessions: Pick<SessionClient, "open"> =
-      gate || checkFolder
+      gate || checkFolder || chooseRuntime
         ? {
             open: async (...args) => {
               await gate;
@@ -3977,6 +3978,15 @@ export class TerminalController {
               if (!current()) throw new Error("the pane was replaced before it opened");
               await checkFolder?.();
               if (!current()) throw new Error("the pane was replaced before it opened");
+              if (chooseRuntime && args[0].kind === "host") {
+                const choice = await chooseRuntime();
+                if (!current()) throw new Error("the pane was replaced before it opened");
+                const { chooseRuntime: _resolved, ...plain } = args[0];
+                const spec = choice ? { ...choice, token: creationToken() } : plain;
+                this.#setSpec(spec);
+                this.#specChanged?.();
+                return this.#sessions.open(spec, args[1], args[2]);
+              }
               return this.#sessions.open(...args);
             },
           }

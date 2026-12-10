@@ -17,6 +17,7 @@ import { HOME_TERMINAL, MAX_PANES } from "@/features/workspace/workspace.ts";
 import { fakeSessions } from "@/ipc/fake.ts";
 import { FakeAgents, fakeAgents } from "@/ipc/fake-agents.ts";
 import { fakeHosts } from "@/ipc/fake-hosts.ts";
+import { FakeHostPreferences, fakeSettings } from "@/ipc/fake-settings.ts";
 import {
   fakeMigrationNotice,
   fakeMigrationNoticeControls,
@@ -44,6 +45,7 @@ afterEach(() => {
 async function setup(
   options: {
     defaultRuntime?: (host: string) => "plain" | "tmux";
+    settings?: ReturnType<typeof fakeSettings>;
     hostLinks?: HostLinkClient;
     agentSessions?: FakeAgents;
   } = {},
@@ -1995,6 +1997,19 @@ describe("ending a runtime session via RuntimeTabs.end", () => {
 });
 
 describe("a new terminal", () => {
+  it("reads the connected host's runtime when another client changes it between new terminals", async () => {
+    const remote = new FakeHostPreferences();
+    const writer = fakeSettings(undefined, undefined, remote);
+    const { app, host } = await setup({ settings: fakeSettings(undefined, undefined, remote) });
+    await writer.override(host.id, "agents.defaultRuntime", "tmux");
+    expect(app.tabs.connectHost(host).ok).toBe(true);
+    await waitFor(() => expect(app.activeController()?.spec.kind).toBe("runtime"));
+    await writer.override(host.id, "agents.defaultRuntime", "plain");
+    expect(app.tabs.connectHost(host).ok).toBe(true);
+    await waitFor(() => expect(app.activeController()?.getStatus().kind).toBe("running"));
+    expect(app.activeController()?.spec.kind).toBe("host");
+  });
+
   it("opens a plain connection on a host whose default runtime is plain", async () => {
     const { app, host } = await setup();
     app.tabs.connectHost(host);

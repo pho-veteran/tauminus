@@ -53,7 +53,7 @@ while IFS= read -r line; do :; done
             None,
             sshd::SshdOptions {
                 extra: vec![
-                    "Subsystem sftp internal-sftp".into(),
+                    format!("Subsystem sftp internal-sftp -d {}", path.display()),
                     format!(
                         "SetEnv HOME={0} TMUX_TMPDIR={0} PATH={0}/bin:/usr/local/bin:/usr/bin:/bin",
                         path.display()
@@ -258,14 +258,14 @@ fn guarded_session_info_keeps_the_remote_process_supervised() {
                 "tauri://localhost/"
             );
             let id = "m6";
+            let local_tab = active_tab(&mut app);
+            host_action(&mut app, "Connect");
+            wait_for_new_tab(&mut app, &local_tab);
             command(
                 &mut app,
                 "settings_override",
                 &json!({"host":id,"id":"agents.defaultRuntime","value":{"text":"tmux"}}),
             );
-            let local_tab = active_tab(&mut app);
-            host_action(&mut app, "Connect");
-            wait_for_new_tab(&mut app, &local_tab);
             let inventory = command(&mut app, "preflight_run", &json!({"hostId":id}));
             let cli = inventory["probes"]
                 .as_array()

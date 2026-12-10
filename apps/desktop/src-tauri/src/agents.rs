@@ -385,6 +385,7 @@ const JOURNAL_STABLE_FACTOR: u32 = 6;
 
 /// What feeds the rows besides an attached pane's screen.
 pub(crate) struct Sources {
+    pub(crate) host_settings: Option<crate::host_settings::HostSettings>,
     /// Reads the host's panes for the agents' processes. `None` where the saved
     /// hosts could not be read: the rows then say the process is not checked.
     pub(crate) process: Option<Arc<dyn ProcessCheck>>,
@@ -1017,6 +1018,9 @@ pub(crate) async fn start_feeds(
         feed.probes += 1;
         feed.probes
     };
+    if let Some(settings) = &sources.host_settings {
+        settings.refresh_rules(id).await;
+    }
     let helper = sources.helper.path(host).await;
     let reader = match (&helper, &sources.journal) {
         (Some(_), Some(source)) => Some(Arc::clone(source)),

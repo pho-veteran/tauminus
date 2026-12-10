@@ -392,9 +392,52 @@ impl SettingsDoc {
     }
 }
 
+/// The settings persisted by the connected SSH account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostPreference {
+    Runtime,
+    ScreenRules(crate::agent_launch::AgentCli),
+}
+
+impl HostPreference {
+    pub fn all() -> impl Iterator<Item = Self> {
+        std::iter::once(Self::Runtime).chain(
+            crate::agent_launch::AgentCli::ALL
+                .into_iter()
+                .map(Self::ScreenRules),
+        )
+    }
+
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        if id == "agents.defaultRuntime" {
+            return Some(Self::Runtime);
+        }
+        crate::agent_launch::AgentCli::from_id(id.strip_prefix("agents.screenRules.")?)
+            .map(Self::ScreenRules)
+    }
+
+    #[must_use]
+    pub fn id(self) -> String {
+        match self {
+            Self::Runtime => "agents.defaultRuntime".to_owned(),
+            Self::ScreenRules(cli) => format!("agents.screenRules.{}", cli.id()),
+        }
+    }
+
+    /// Fixed names relative to the SSH login directory. Separate files let
+    /// independent clients update different settings without losing an edit.
+    #[must_use]
+    pub fn file(self) -> String {
+        match self {
+            Self::Runtime => ".tauminus-default-runtime".to_owned(),
+            Self::ScreenRules(cli) => format!(".tauminus-screen-{}.toml", cli.id()),
+        }
+    }
+}
+
 /// Ids that have a reader in the app.
 pub const READERS: &[&str] = &[
-    "agents.defaultRuntime",
     "agents.claudeArgs",
     "agents.codexArgs",
     "agents.opencodeArgs",
@@ -509,16 +552,6 @@ pub const BUILTIN: &[Definition] = &[
     notice("notify.os", true, false, true),
     notice("notify.quiet", false, false, false),
     notice("notify.mute", false, true, false),
-    Definition {
-        id: "agents.defaultRuntime",
-        group: "agents",
-        kind: Kind::Choice(&["plain", "tmux"]),
-        default: DefaultValue::Text("plain"),
-        apply: ApplyMode::NewSessions,
-        host: true,
-        device: false,
-        sync: SyncPolicy::Local,
-    },
     agent_args("agents.claudeArgs"),
     agent_args("agents.codexArgs"),
     agent_args("agents.opencodeArgs"),

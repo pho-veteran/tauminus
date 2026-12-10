@@ -38,9 +38,14 @@ export function createWorkspace(
         spec?.kind === "unavailable"
           ? sessionHost(spec)
           : undefined;
+      const possibleRuntime =
+        spec?.kind === "host" && spec.chooseRuntime
+          ? { kind: "runtime-new" as const, hostId: spec.hostId, label: spec.label }
+          : spec;
       const runtimeTarget =
-        spec?.kind === "runtime" || spec?.kind === "runtime-new"
-          ? app.hosts.getSnapshot().view.hosts.find((host) => host.id === spec.hostId)?.target
+        possibleRuntime?.kind === "runtime" || possibleRuntime?.kind === "runtime-new"
+          ? app.hosts.getSnapshot().view.hosts.find((host) => host.id === possibleRuntime.hostId)
+              ?.target
           : undefined;
       // Set once the controller exists: triggers fire only after output.
       let created: TerminalController | undefined;
@@ -198,11 +203,12 @@ export function createWorkspace(
               retryByKey: () => app.runtimeTabs.retryPane(paneId),
             }
           : {}),
-        ...((spec?.kind === "runtime" && spec.control === undefined) || spec?.kind === "runtime-new"
+        ...((possibleRuntime?.kind === "runtime" && possibleRuntime.control === undefined) ||
+        possibleRuntime?.kind === "runtime-new"
           ? {
-              runtime: app.runtimeTabs.events(paneId, spec),
-              newSession: () => app.tabs.newSessionFrom(paneId, spec),
-              rescan: () => void app.inventory?.scan(spec.hostId),
+              runtime: app.runtimeTabs.events(paneId, possibleRuntime),
+              newSession: () => app.tabs.newSessionFrom(paneId, possibleRuntime),
+              rescan: () => void app.inventory?.scan(possibleRuntime.hostId),
             }
           : {}),
         ...(spec?.kind === "runtime" &&

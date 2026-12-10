@@ -2726,8 +2726,85 @@ pub enum CopyPublication {
     Interactive(Option<crate::FileVersion>),
 }
 
+/// An SFTP session on a selected host's live login, with the authorization
+/// used to admit settings writes up to and including atomic publication.
+pub struct HostSettingsChannel {
+    pub files: Arc<dyn SftpPort>,
+    pub(crate) fence: Arc<dyn QueueFence>,
+}
+
+impl HostSettingsChannel {
+    pub async fn write(
+        &self,
+        key: tauminus_domain::settings::HostPreference,
+        bytes: &[u8],
+    ) -> Result<(), SftpError> {
+        self.files
+            .write_host_preference(key, bytes, Some(self.fence.as_ref()))
+            .await
+    }
+}
+
 /// Files on one server, over the SFTP subsystem of a connection.
 pub trait SftpPort: Send + Sync + 'static {
+    /// Read a regular file in the SSH login directory through its open handle.
+    /// An absent or explicitly reset preference has no override.
+    fn read_host_preference(
+        &self,
+        key: tauminus_domain::settings::HostPreference,
+    ) -> BoxFuture<'_, Result<Option<String>, SftpError>> {
+        Box::pin(async move {
+            let name = key.file();
+            let Some(meta) = self.snapshot_metadata(&name).await? else {
+                return Ok(None);
+            };
+            if meta.kind != EntryKind::File {
+                return Err(SftpError::Changed);
+            }
+            let file = self.open_read(&name).await?;
+            let result = async {
+                let opened = file.snapshot_metadata().await?;
+                if opened != meta {
+                    return Err(SftpError::Changed);
+                }
+                let len = opened
+                    .len
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| *n as usize <= tauminus_domain::settings::MAX_VALUE_BYTES)
+                    .ok_or_else(|| SftpError::TooLarge(name.clone()))?;
+                let mut bytes = Vec::with_capacity(len as usize);
+                while bytes.len() < len as usize {
+                    let at = u32::try_from(bytes.len()).map_err(|_| SftpError::Changed)?;
+                    let count = file.chunk().max(1).min(len - at);
+                    let next = file.read(u64::from(at), count).await?;
+                    if next.len() != count as usize {
+                        return Err(SftpError::Changed);
+                    }
+                    bytes.extend_from_slice(&next);
+                }
+                if file.snapshot_metadata().await? != opened {
+                    return Err(SftpError::Changed);
+                }
+                let value = String::from_utf8(bytes)
+                    .map_err(|_| SftpError::Server("The host setting is not UTF-8".into()))?;
+                Ok((!value.is_empty()).then_some(value))
+            }
+            .await;
+            file.close().await;
+            result
+        })
+    }
+
+    /// Atomically publishes one bounded host preference in the SSH login directory.
+    fn write_host_preference<'a>(
+        &'a self,
+        _key: tauminus_domain::settings::HostPreference,
+        _bytes: &'a [u8],
+        _fence: Option<&'a dyn QueueFence>,
+    ) -> BoxFuture<'a, Result<(), SftpError>> {
+        Box::pin(async { Err(SftpError::Server("Host settings are unavailable".into())) })
+    }
+
     /// Whether this destination directory supports the capture and restore used for Replace.
     fn replacement_supported<'a>(&'a self, _parent: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async { false })
