@@ -4,8 +4,7 @@
 name: macOS terminal control for issue 794
 
 on:
-  push:
-    branches: ["bench/794-merged-control"]
+  workflow_dispatch:
 
 permissions:
   contents: read
