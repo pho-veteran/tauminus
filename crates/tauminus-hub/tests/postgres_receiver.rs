@@ -178,6 +178,21 @@ fn admin_can_revoke_using_a_bounded_extension_of_a_long_verified_history() {
         .remove_member(&admin, &ring, &member.card().user, &[])
         .unwrap();
     let change = [removal];
+    // A locally enrolled profile carries the complete history across the
+    // 4096-record upload boundary. A forged checkpoint still fails.
+    let mut profile = Vec::new();
+    for entry in prefix.iter().chain(&change) {
+        let bytes = entry.to_bytes();
+        profile.extend(u32::try_from(bytes.len()).unwrap().to_be_bytes());
+        profile.extend(bytes);
+    }
+    let checkpoint = log.append(&change).unwrap().invite();
+    let verified =
+        tauminus_hub::membership::read_verified(profile.as_slice(), &checkpoint).unwrap();
+    assert_eq!(verified.invite(), checkpoint);
+    let mut wrong = checkpoint;
+    wrong.head[0] ^= 1;
+    assert!(tauminus_hub::membership::read_verified(profile.as_slice(), &wrong).is_err());
     ok(&submit(anchor, &change));
     ok(&submit(anchor, &change));
     let row = db
@@ -581,3 +596,6 @@ fn grant_then_revoke_changes_the_receivers_actual_write_authority() {
     );
     assert_eq!(stored(&mut db, vault), accepted);
 }
+
+#[path = "postgres_receiver/viewers.rs"]
+mod viewers;

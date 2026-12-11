@@ -13,10 +13,11 @@ use tauminus_team::{DeviceId, Entry, Hash, Invite, KeyKind, Log, Role, SealedIte
 use super::{AuditRow, MAX_ENTRY, audit_row, read_entries};
 
 pub mod team_logs;
+mod viewer_members;
 
 type Error = Box<dyn std::error::Error>;
 
-fn database() -> Result<Client, Error> {
+pub(super) fn database() -> Result<Client, Error> {
     // This operator transport connects to a local database. The later network
     // service authenticates its own clients independently of this account.
     let host = std::env::var("TAUMINUS_HUB_PGHOST").map_err(
@@ -49,9 +50,10 @@ fn database() -> Result<Client, Error> {
 }
 
 pub(super) fn init() -> Result<(), Error> {
-    database()?
-        .batch_execute(include_str!("schema.sql"))
-        .map_err(|_| "could not initialize the Hub schema".into())
+    let mut db = database()?;
+    db.batch_execute(include_str!("schema.sql"))
+        .map_err(|_| "could not initialize the Hub schema")?;
+    viewer_members::backfill(&mut db)
 }
 
 fn framed(entries: &[Entry]) -> Result<Vec<u8>, Error> {
@@ -64,10 +66,9 @@ fn framed(entries: &[Entry]) -> Result<Vec<u8>, Error> {
     Ok(history)
 }
 
-const LOCK: &str =
-    "SELECT first_hash, sequence, head_hash FROM tauminus_hub.vaults WHERE id=$1 FOR UPDATE";
+pub(super) const LOCK: &str = "SELECT first_hash, sequence, head_hash, viewer_membership_head FROM tauminus_hub.vaults WHERE id=$1 FOR UPDATE";
 
-fn checkpoint(row: &postgres::Row) -> Result<Invite, Error> {
+pub(super) fn checkpoint(row: &postgres::Row) -> Result<Invite, Error> {
     let hash = |i| -> Result<Hash, Error> {
         let bytes: &[u8] = row.try_get(i)?;
         bytes
@@ -120,11 +121,14 @@ pub(super) fn membership(pin: &Invite, entries: &[Entry]) -> Result<(), Error> {
             ],
         )?;
         if added == 1 {
+            viewer_members::replace(&mut tx, &log)?;
             tx.commit()?;
             return Ok(());
         }
     }
-    let prior = checkpoint(&tx.query_one(LOCK, &[&&id.0[..]])?)?;
+    let locked = tx.query_one(LOCK, &[&&id.0[..]])?;
+    let prior = checkpoint(&locked)?;
+    let projection_current = locked.try_get::<_, Option<&[u8]>>(3)? == Some(&prior.head[..]);
     if prior.first != pin.first
         || !log.knows(prior.seq, &prior.head)
         || entries.last().is_none_or(|entry| entry.seq < prior.seq)
@@ -143,11 +147,16 @@ pub(super) fn membership(pin: &Invite, entries: &[Entry]) -> Result<(), Error> {
             &[&&id.0[..], &seq, &&head[..]],
         )?;
     }
+    // An older writer can advance the signed head without updating this
+    // projection. A retry at that same checkpoint repairs it under the lock.
+    if !suffix.is_empty() || !projection_current {
+        viewer_members::replace(&mut tx, &log)?;
+    }
     tx.commit()?;
     Ok(())
 }
 
-fn current(
+pub(super) fn current(
     db: &mut Client,
     vault: VaultId,
     expected: Option<(u64, Hash)>,

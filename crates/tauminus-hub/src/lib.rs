@@ -3,11 +3,15 @@
 
 //! Local operator commands for data held by a Hub.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 
 use tauminus_team::{DeviceId, Entry, Hash, Invite, Log, Op, VaultId};
 
+pub mod membership;
 mod receiver;
+pub mod viewer;
+mod viewers;
+use membership::{MAX_ENTRY, read_entries};
 pub use receiver::team_logs;
 
 const HELP: &str = "Usage: tauminus-hub audit-membership FIRST_HASH CHECKPOINT_SEQUENCE CHECKPOINT_HASH [--event EVENT]
@@ -24,6 +28,7 @@ Events: create, add-member, add-device, set-access, remove-member, remove-device
 The following operator commands use a local PostgreSQL database. Set
 TAUMINUS_HUB_PGHOST, TAUMINUS_HUB_PGUSER and TAUMINUS_HUB_PGDATABASE.
 TAUMINUS_HUB_PGPORT and TAUMINUS_HUB_PGPASSWORD are optional.
+  serve-viewers TLS_ADDR            Serve authenticated viewer invitations over mutual TLS.
   init-db                         Create the Hub tables.
   accept-membership FIRST_HASH CHECKPOINT_SEQUENCE CHECKPOINT_HASH
                                   Read a bounded full history or signed suffix;
@@ -51,9 +56,6 @@ const EVENTS: [&str; 6] = [
     "remove-member",
     "remove-device",
 ];
-const MAX_ENTRY: usize = 4 * 1024 * 1024;
-const MAX_TOTAL: usize = 64 * 1024 * 1024;
-const MAX_ENTRIES: usize = 4096;
 
 fn event(op: &Op) -> &'static str {
     match op {
@@ -79,32 +81,6 @@ fn parse_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
 
 fn parse_hash(text: &str) -> Result<Hash, &'static str> {
     parse_hex(text).ok_or("expected a 64-digit hexadecimal hash")
-}
-
-fn read_entries(mut input: impl BufRead) -> Result<Vec<Entry>, &'static str> {
-    let mut entries = Vec::new();
-    let mut total = 0;
-    while !input
-        .fill_buf()
-        .map_err(|_| "could not read membership log")?
-        .is_empty()
-    {
-        let mut header = [0; 4];
-        input
-            .read_exact(&mut header)
-            .map_err(|_| "incomplete record length")?;
-        let len = u32::from_be_bytes(header) as usize;
-        if len == 0 || len > MAX_ENTRY || len > MAX_TOTAL - total || entries.len() == MAX_ENTRIES {
-            return Err("membership log exceeds the record or size limit");
-        }
-        let mut bytes = vec![0; len];
-        input
-            .read_exact(&mut bytes)
-            .map_err(|_| "incomplete membership entry")?;
-        entries.push(Entry::from_bytes(&bytes).map_err(|_| "invalid membership entry")?);
-        total += len;
-    }
-    Ok(entries)
 }
 
 fn event_filter(args: &[String]) -> Result<Option<&str>, &'static str> {
@@ -146,6 +122,11 @@ pub fn run_operator(
     if matches!(args, [help] if help == "--help" || help == "-h") {
         writeln!(out, "{HELP}")?;
         return Ok(());
+    }
+    if let [cmd, address] = args
+        && cmd == "serve-viewers"
+    {
+        return viewers::serve(address);
     }
     if matches!(args, [cmd] if cmd == "init-db") {
         return receiver::init();

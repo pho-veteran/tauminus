@@ -91,6 +91,34 @@ impl DeviceCard {
         out
     }
 
+    /// Verify the device owner bound this TLS leaf to this Hub and team vault.
+    pub fn verify_viewer_certificate(
+        &self,
+        audience: &str,
+        vault: VaultId,
+        certificate_hash: &[u8; 32],
+        signature: &[u8; 64],
+    ) -> Result<(), TeamError> {
+        self.verify(
+            &certificate_binding(VIEWER_CERTIFICATE, audience, vault, certificate_hash),
+            signature,
+        )
+    }
+
+    /// Verify explicit enrollment of this leaf for team-log reads and exports.
+    pub fn verify_log_certificate(
+        &self,
+        audience: &str,
+        vault: VaultId,
+        certificate_hash: &[u8; 32],
+        signature: &[u8; 64],
+    ) -> Result<(), TeamError> {
+        self.verify(
+            &certificate_binding(LOG_CERTIFICATE, audience, vault, certificate_hash),
+            signature,
+        )
+    }
+
     pub(crate) fn verify(&self, message: &[u8], signature: &[u8; 64]) -> Result<(), TeamError> {
         let key = VerifyingKey::from_bytes(&self.sign).map_err(|_| TeamError::BadSignature)?;
         key.verify_strict(message, &Signature::from_bytes(signature))
@@ -141,6 +169,36 @@ impl DeviceKeys {
         self.card.id()
     }
 
+    /// Bind this device's independently provisioned TLS identity to its enrollment.
+    pub fn bind_viewer_certificate(
+        &self,
+        audience: &str,
+        vault: VaultId,
+        certificate_hash: &[u8; 32],
+    ) -> [u8; 64] {
+        self.sign(&certificate_binding(
+            VIEWER_CERTIFICATE,
+            audience,
+            vault,
+            certificate_hash,
+        ))
+    }
+
+    /// Authorize this TLS leaf to present authenticated team-log requests to this Hub.
+    pub fn bind_log_certificate(
+        &self,
+        audience: &str,
+        vault: VaultId,
+        certificate_hash: &[u8; 32],
+    ) -> [u8; 64] {
+        self.sign(&certificate_binding(
+            LOG_CERTIFICATE,
+            audience,
+            vault,
+            certificate_hash,
+        ))
+    }
+
     pub(crate) fn sign(&self, message: &[u8]) -> [u8; 64] {
         self.sign.sign(message).to_bytes()
     }
@@ -149,3 +207,23 @@ impl DeviceKeys {
         &self.seal
     }
 }
+
+const VIEWER_CERTIFICATE: &[u8] = b"tauminus-team/viewer-certificate/1";
+const LOG_CERTIFICATE: &[u8] = b"tauminus-team/log-certificate/1";
+
+fn certificate_binding(
+    domain: &[u8],
+    audience: &str,
+    vault: VaultId,
+    certificate_hash: &[u8; 32],
+) -> Vec<u8> {
+    let mut message = Encoder::new(domain);
+    message
+        .bytes(audience.as_bytes())
+        .fixed(&vault.0)
+        .fixed(certificate_hash);
+    message.finish()
+}
+
+#[cfg(test)]
+mod tests;

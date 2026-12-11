@@ -117,25 +117,45 @@ pub fn set_access(admin: &Member<'_>, target: DeviceId, grant: Grant) -> Result<
     Ok(())
 }
 
+// Both the early indexed eligibility check and the authoritative locked read
+// use this predicate. Only the locked read releases ciphertext.
+const CAN_READ: &str = " FROM tauminus_hub.team_log_access a
+    JOIN tauminus_hub.team_log_versions v ON v.vault=a.vault
+    WHERE a.vault=$1 AND a.device=$2 AND v.digest=$3 AND (NOT $4 OR a.may_export)
+      AND ($5::bigint IS NULL OR extract(epoch FROM clock_timestamp()) < $5::bigint)";
+
 /// Return exactly one sealed version at the authorized library handoff.
 /// A later request always rechecks the current role and the requested action.
 pub fn release(member: &Member<'_>, version: Hash, action: Action) -> Result<Vec<u8>, Error> {
-    let mut db = database()?;
-    let log = current(&mut db, member.vault, None, |_| {})?;
-    let mut tx = locked(&mut db, &log)?;
+    release_current(&mut database()?, member, version, action, None)
+}
+
+pub(crate) fn release_current(
+    db: &mut Client,
+    member: &Member<'_>,
+    version: Hash,
+    action: Action,
+    token_expiry: Option<i64>,
+) -> Result<Vec<u8>, Error> {
+    let export = matches!(action, Action::Export);
+    let args: &[&(dyn postgres::types::ToSql + Sync)] = &[
+        &&member.vault.0[..],
+        &&member.device.0[..],
+        &&version[..],
+        &export,
+        &token_expiry,
+    ];
+    if db
+        .query_opt(&format!("SELECT 1{CAN_READ}"), args)?
+        .is_none()
+    {
+        return Err("team log unavailable for this operation".into());
+    }
+    let log = current(db, member.vault, None, |_| {})?;
+    let mut tx = locked(db, &log)?;
     role(&log, member)?;
     let row = tx
-        .query_opt(
-            "SELECT v.envelope FROM tauminus_hub.team_log_access a
-          JOIN tauminus_hub.team_log_versions v ON v.vault=a.vault
-          WHERE a.vault=$1 AND a.device=$2 AND v.digest=$3 AND (NOT $4 OR a.may_export)",
-            &[
-                &&member.vault.0[..],
-                &&member.device.0[..],
-                &&version[..],
-                &matches!(action, Action::Export),
-            ],
-        )?
+        .query_opt(&format!("SELECT v.envelope{CAN_READ}"), args)?
         .ok_or("team log unavailable for this operation")?;
     let bytes: Vec<u8> = row.try_get(0)?;
     let record = SealedTeamLog::from_bytes(&bytes)?;

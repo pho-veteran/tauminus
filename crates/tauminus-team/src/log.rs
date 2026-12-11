@@ -462,6 +462,23 @@ impl Log {
             .map(|d| &d.card)
     }
 
+    /// Device cards in the current signed membership.
+    pub fn active_devices(&self) -> impl Iterator<Item = &DeviceCard> {
+        self.present().map(|(card, _)| card)
+    }
+
+    /// The first signed entry in the member's uninterrupted current use grant.
+    /// Restoring permission starts a new grant even within one uploaded batch.
+    pub fn use_granted_since(&self, user: &UserId) -> Option<u64> {
+        self.access
+            .get(user)?
+            .iter()
+            .rev()
+            .take_while(|(_, access)| access.is_some_and(|a| a.role >= Role::Use))
+            .last()
+            .map(|(sequence, _)| *sequence)
+    }
+
     fn now(&self) -> u64 {
         self.hashes.len() as u64
     }
