@@ -1,0 +1,205 @@
+diff --git a/apps/desktop/src/bench/run.test.tsx b/apps/desktop/src/bench/run.test.tsx
+index bfc42447a020f088ce58d05f858d2bcc09b7bb4b..f1d0737d8ce94cf777023913b5b8bdb3e8ded61a 100644
+--- a/apps/desktop/src/bench/run.test.tsx
++++ b/apps/desktop/src/bench/run.test.tsx
+@@ -89,8 +89,9 @@ it("publishes all completed terminal scenarios and the reason an editor pane cou
+       idleUntil: 2,
+       textSeconds: 3,
+       reducedMotionRequested: false,
++      renderersAtStart: ["webgl", "dom", "webgl", "dom"] as const,
+     };
+-    await finishBenchmark(shell, quiet, quiet, terminal);
++    await finishBenchmark(shell, [quiet, quiet, quiet, quiet], terminal);
+     expect(commands).toHaveLength(1);
+     const hex = /^xtask flood report ([\da-f]+)\r$/u.exec(commands[0]!)![1]!;
+     const json = new TextDecoder().decode(
+@@ -98,6 +99,7 @@ it("publishes all completed terminal scenarios and the reason an editor pane cou
+     );
+     expect(JSON.parse(json)).toMatchObject({
+       ...terminal,
++      renderersAtEnd: ["dom", "dom", "dom", "dom"],
+       editor: { error: "The editor benchmark needs a visible terminal" },
+       spinnerMode: "animated",
+       finishedAt: expect.any(Number),
+diff --git a/apps/desktop/src/bench/run.ts b/apps/desktop/src/bench/run.ts
+index f398ddf0f539cc9ff1cc9b6df4c2a2527662a737..5d9124f0f96e87b502554cd1864b00c3a177b8fd 100644
+--- a/apps/desktop/src/bench/run.ts
++++ b/apps/desktop/src/bench/run.ts
+@@ -687,6 +687,7 @@ async function measure(
+   }
+ 
+   const results: ScenarioResult[] = [];
++  const renderersAtStart = panes.map((pane) => pane.rendererKind);
+   // The display's own pace with nothing to parse: the baseline the other
+   // scenarios' frame counts are read against. A virtual display may not
+   // keep 60 Hz even idle.
+@@ -766,6 +767,7 @@ async function measure(
+   });
+   await sleep(30_000);
+   for (const round of [1, 2, 3]) {
++    const before = floods.map((pane) => pane.outputSeen);
+     const marker = `round${round}`;
+     results.push(
+       // oxlint-disable-next-line no-await-in-loop -- rounds run one after the other
+@@ -780,16 +782,18 @@ async function measure(
+         120_000,
+       ),
+     );
+-    note(quiet, `yes round ${round} done: ${JSON.stringify(results.at(-1))}`);
++    const parsedBytes = floods.map((pane, index) => pane.outputSeen - before[index]!);
++    note(quiet, `yes round ${round} done: ${JSON.stringify({ ...results.at(-1), parsedBytes })}`);
+     // oxlint-disable-next-line no-await-in-loop -- the rest between rounds
+     await sleep(30_000);
+   }
+ 
+-  await finishBenchmark(shell, quiet, floods[0]!, {
++  await finishBenchmark(shell, panes, {
+     firstOutputAt,
+     idleUntil,
+     textSeconds: textSeconds ? Number(textSeconds) : null,
+     reducedMotionRequested,
++    renderersAtStart,
+     scenarios: results,
+   });
+ }
+@@ -797,16 +801,19 @@ async function measure(
+ /** Publish the completed terminal scenarios even when the editor workload fails. */
+ export async function finishBenchmark(
+   shell: Workbench,
+-  quiet: TerminalController,
+-  neighbour: TerminalController,
++  panes: readonly TerminalController[],
+   terminal: {
+     firstOutputAt: number;
+     idleUntil: number;
+     textSeconds: number | null;
+     reducedMotionRequested: boolean;
++    renderersAtStart: readonly TerminalController["rendererKind"][];
+     scenarios: ScenarioResult[];
+   },
+ ) {
++  const quiet = panes.at(-1)!;
++  const neighbour = panes[0]!;
++  const renderersAtEnd = panes.map((pane) => pane.rendererKind);
+   let editor;
+   try {
+     const { editorBenchmark } = await import("./editor.tsx");
+@@ -822,6 +829,7 @@ export async function finishBenchmark(
+   }
+   const report = {
+     ...terminal,
++    renderersAtEnd,
+     editor,
+     userAgent: navigator.userAgent,
+     grid: { cols: quiet.terminal.cols, rows: quiet.terminal.rows },
+diff --git a/ci/bench.sh b/ci/bench.sh
+index d3dec4dbe309443de675f957b69d522b079cf8e8..12a7ad64b24ecd10076cfddab045fb5505a7e93e 100755
+--- a/ci/bench.sh
++++ b/ci/bench.sh
+@@ -54,8 +54,14 @@ kernel=$(uname)
+ if [ "$kernel" = Darwin ]; then
+   # The throwaway runner only: no App Nap for any app, as for a frontmost one.
+   defaults write NSGlobalDomain NSAppSleepDisabled -bool YES
+-  # Record the mode and power policy before timing the app. Some virtual displays omit the refresh rate.
+-  { system_profiler SPDisplaysDataType; pmset -g; } > "$out/display-power.txt" 2>&1 || true
++  # Some virtual displays omit their mode from system_profiler. Sample the native
++  # display clock before launching the app so the sampler cannot affect its frames.
++  {
++    uname -m
++    system_profiler SPDisplaysDataType
++    xcrun swift "$(dirname "$0")/bench_display.swift"
++    pmset -g
++  } > "$out/display-power.txt" 2>&1 || true
+ fi
+ export TAUMINUS_BENCH_OUT="$out/report.json"
+ export TAUMINUS_LOG="${TAUMINUS_LOG:-debug,russh=info}"
+diff --git a/ci/bench_display.swift b/ci/bench_display.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e1af43be26b3c3c63a71af2d89fe0ce606172c7
+--- /dev/null
++++ b/ci/bench_display.swift
+@@ -0,0 +1,36 @@
++// SPDX-FileCopyrightText: 2026 Tauminus contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++import AppKit
++import CoreGraphics
++import QuartzCore
++
++// Sample the runner's main display before starting the benchmark.
++@available(macOS 14, *)
++final class DisplaySample: NSObject {
++    var timestamps: [CFTimeInterval] = []
++
++    @objc func tick(_ link: CADisplayLink) {
++        timestamps.append(link.timestamp)
++    }
++}
++
++let display = CGMainDisplayID()
++if let mode = CGDisplayCopyDisplayMode(display) {
++    print("CoreGraphics mode: \(mode.width) x \(mode.height), reported refresh: \(mode.refreshRate) Hz")
++}
++
++if #available(macOS 14, *), let screen = NSScreen.screens.first {
++    let sample = DisplaySample()
++    let link = screen.displayLink(target: sample, selector: #selector(DisplaySample.tick(_:)))
++    link.add(to: .main, forMode: .default)
++    RunLoop.main.run(until: Date(timeIntervalSinceNow: 2))
++    link.invalidate()
++    if let first = sample.timestamps.first, let last = sample.timestamps.last, last > first {
++        let intervals = sample.timestamps.count - 1
++        let hz = Double(intervals) / (last - first)
++        print(String(format: "Native display-link cadence: %.3f Hz (%d intervals in %.3f s)", hz, intervals, last - first))
++    } else {
++        print("Native display-link cadence unavailable: fewer than two distinct timestamps")
++    }
++}
+diff --git a/ci/bench_sampler_test.sh b/ci/bench_sampler_test.sh
+index 6f2a748c6bc24d000d148ae6294b04bf3d1a9dc3..3f004f5d4a994baf13ed84afc24f612baafb4b4f 100755
+--- a/ci/bench_sampler_test.sh
++++ b/ci/bench_sampler_test.sh
+@@ -12,7 +12,9 @@ trap '[[ "$work" == "$base"/bench-sampler.* ]] && rm -rf -- "$work"' EXIT
+ 
+ # The harness owns app_pid. Fixture PIDs are offsets from that real child.
+ fixture_app() { exec /bin/sleep 30; }
+-uname() { echo uname >> "$calls"; echo "$platform"; }
++uname() {
++  if [[ "${1:-}" == -m ]]; then echo arm64; else echo uname >> "$calls"; echo "$platform"; fi
++}
+ pgrep() {
+   local second=0 node
+   if [[ -f "$calls.second" ]]; then second=1; fi
+@@ -60,12 +62,17 @@ python3() {
+ # Never touch desktop settings, windows or screenshots in the fixture.
+ defaults() { :; }
+ system_profiler() { :; }
++xcrun() {
++  [[ "$1" == swift && "$2" == */bench_display.swift ]] || return 1
++  echo display-link >> "$calls"
++  echo 'native display sample'
++}
+ pmset() { :; }
+ osascript() { :; }
+ xdotool() { :; }
+ screencapture() { :; }
+ import() { :; }
+-export -f fixture_app uname pgrep ps sleep python3 defaults system_profiler pmset osascript xdotool screencapture import
++export -f fixture_app uname pgrep ps sleep python3 defaults system_profiler xcrun pmset osascript xdotool screencapture import
+ export platform calls
+ 
+ # Record both paths before making assertions so a regression in one still exercises the other.
+@@ -80,10 +87,13 @@ done
+ for platform in Darwin Linux; do
+   calls="$work/$platform.calls"
+   if [[ "$platform" == Darwin ]]; then
++    [[ "$(grep -cx display-link "$calls")" == 1 ]]
++    grep -qx 'native display sample' "$work/Darwin/display-power.txt"
+     totals=(211 212)
+     queries=(xpc xpc)
+     reads=(0 5 6 0 5 7)
+   else
++    [[ "$(grep -cx display-link "$calls")" == 0 ]]
+     totals=(205 206)
+     queries=('tree 0' 'tree 1' 'tree 3' 'tree 2' 'tree 0' 'tree 1' 'tree 4' 'tree 2')
+     reads=(0 3 2 0 4 2)

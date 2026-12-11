@@ -1,0 +1,23 @@
+{
+  "control": "71ce65278db46ad3a4e2d8f017e4b3cf1ade0487",
+  "controlTree": "7350124ce24aa57cc38d7d7978518fd48935aea9",
+  "measurementTree": "a2a62128fd1031f8b1a4887c7fda9cefbb7f2c34",
+  "overlaySHA256": "5ed680edd474d462b2d1694f15544a502560c1bfee63cfe67cbd8bf0cb83b357",
+  "donor": "439670606353f06daf3033444d8e0b1550e786fb",
+  "measurementOnly": [
+    "apps/desktop/src/bench/run.test.tsx",
+    "apps/desktop/src/bench/run.ts",
+    "ci/bench.sh",
+    "ci/bench_display.swift",
+    "ci/bench_sampler_test.sh"
+  ],
+  "unchangedBlobs": {
+    "Cargo.lock": "2acd94b78aca4cb5b9170d10c0add96a6e309768",
+    "pnpm-lock.yaml": "f74f9eba0289968e4ab21d0e9469e9baaeaaf5ea",
+    "xtask/src/flood.rs": "c603efce263dc81e2b52a0fe309dc23eb2e54319",
+    "ci/bench_summary.py": "6e8cc91a1d62acae37e3fb6086d9594355ac356b",
+    "apps/desktop/src/bench/stats.ts": "af22bb6cde57b0c9855efc8f8e1e8a81736525c1",
+    "apps/desktop/src/features/terminal/controller.ts": "4a8356cdc39f6235218ad2fcc226390b1978bec0",
+    "apps/desktop/src/features/terminal/output-scheduler.ts": "4c10ebd7606d91ebdc48685d455782e591099f36"
+  }
+}
