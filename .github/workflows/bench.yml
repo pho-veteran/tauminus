@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name: Native editor controls for 795
 on:
-  push:
-    branches: ["verify/795-native-control-3faecd30"]
+  workflow_dispatch:
 permissions: {}
 jobs:
   measure:
@@ -23,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Install WebKitGTK and display dependencies
         if: runner.os == 'Linux'
