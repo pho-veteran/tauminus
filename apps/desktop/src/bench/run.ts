@@ -314,6 +314,7 @@ export async function scenario(
   done: (() => boolean) | readonly Pick<TerminalController, "terminal">[],
   timeoutMs: number,
   captureCoverage = false,
+  cadenceStamps?: number[],
 ): Promise<ScenarioResult> {
   const clockStart = await calibrate(quiet);
   const counter = new FrameCounter();
@@ -322,6 +323,7 @@ export async function scenario(
   // interval for the ordinary frame budget and use delivery time for wall-clock boundaries.
   const tick = (displayAt: number) => {
     const deliveredAt = performance.now();
+    if (cadenceStamps && cadenceStamps.length < 121) cadenceStamps.push(displayAt);
     counter.tick(captureCoverage ? deliveredAt : displayAt);
     return deliveredAt;
   };
@@ -716,6 +718,7 @@ async function measure(
       counts[i]!.resizes += 1;
     }),
   ]);
+  const cadenceStamps: number[] = [];
   const idleUntilAt = performance.now() + 10_000;
   results.push(
     await scenario(
@@ -725,6 +728,8 @@ async function measure(
       () => {},
       () => performance.now() > idleUntilAt,
       12_000,
+      false,
+      cadenceStamps,
     ),
   );
   for (const counter of counters) counter.dispose();
@@ -791,7 +796,30 @@ async function measure(
     textSeconds: textSeconds ? Number(textSeconds) : null,
     reducedMotionRequested,
     scenarios: results,
-  });
+  }, cadenceStamps);
+}
+
+// Read the neighbouring terminal's mounted addon and existing WebGL context within this trial.
+function editorSurface(pane: TerminalController) {
+  const renderer = pane.rendererKind;
+  const canvas = renderer === "webgl" && pane.terminal.element?.querySelector<HTMLCanvasElement>(
+    ".xterm-screen > canvas:last-of-type",
+  );
+  const gl = canvas && canvas.getContext("webgl2");
+  const info = gl && gl.getExtension("WEBGL_debug_renderer_info");
+  const adapter = info && gl ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null;
+  return {
+    renderer, adapter: typeof adapter === "string" ? adapter : null,
+    contextLost: gl ? gl.isContextLost() : null, cols: pane.terminal.cols, rows: pane.terminal.rows,
+  };
+}
+
+// Keep each PTY command under the canonical-line limit. Each note has its own acknowledged marker.
+async function editorReceipt(quiet: TerminalController, marker: string, data: unknown) {
+  const message = "ADR0041-795 " + JSON.stringify(data);
+  type(quiet, `xtask flood note ${toHex(message)} ${marker}`);
+  return waitFor(() => tail(quiet, quiet.terminal.rows).split("\n")
+    .some((line) => line.trim() === `flood-done ${marker}`), 5000);
 }
 
 /** Publish the completed terminal scenarios even when the editor workload fails. */
@@ -806,8 +834,11 @@ export async function finishBenchmark(
     reducedMotionRequested: boolean;
     scenarios: ScenarioResult[];
   },
+  cadenceStamps: readonly number[] = [],
 ) {
   let editor;
+  const evidence: NonNullable<Parameters<typeof import("./editor.tsx").editorBenchmark>[5]> = {};
+  const before = cadenceStamps.length ? { neighbour: editorSurface(neighbour), quiet: editorSurface(quiet) } : undefined;
   try {
     const { editorBenchmark } = await import("./editor.tsx");
     const slot = quiet.terminal.element;
@@ -816,9 +847,25 @@ export async function finishBenchmark(
       type(neighbour, "xtask flood text 100 editor");
       if (!(await waitFor(() => floodFinished(neighbour, "editor"), 300_000)))
         throw new Error("The editor's 100 MiB flood did not finish");
-    });
+    }, undefined, evidence);
   } catch (error) {
     editor = { error: error instanceof Error ? error.message : String(error) };
+  }
+  const finishedAt = epoch();
+  const after = before && { neighbour: editorSurface(neighbour), quiet: editorSurface(quiet) };
+  const ready = before && await editorReceipt(quiet, "adr795surface", {
+    kind: "surface", requested: import.meta.env.VITE_TAUMINUS_RENDERER, before, after,
+    timeOrigin: performance.timeOrigin, open: evidence.open,
+  });
+  if (ready) {
+    for (const [kind, samples] of [["keys", evidence.keysMs ?? []], ["cadence", cadenceStamps]] as const) {
+      for (let offset = 0; offset < samples.length; offset += 20) {
+        // oxlint-disable-next-line no-await-in-loop -- wait for the previous command's marker
+        if (!(await editorReceipt(quiet, `adr795${kind}${offset}`, {
+          kind, offset, values: samples.slice(offset, offset + 20),
+        }))) break;
+      }
+    }
   }
   const report = {
     ...terminal,
@@ -826,7 +873,7 @@ export async function finishBenchmark(
     userAgent: navigator.userAgent,
     grid: { cols: quiet.terminal.cols, rows: quiet.terminal.rows },
     spinnerMode: "animated",
-    finishedAt: epoch(),
+    finishedAt,
   };
   type(quiet, `xtask flood report ${toHex(JSON.stringify(report))}`);
 }

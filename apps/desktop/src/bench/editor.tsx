@@ -251,6 +251,7 @@ export async function editorBenchmark(
   neighbour: Pick<TerminalController, "terminal">,
   flood: () => Promise<void>,
   observeFrames = import.meta.env.VITE_TAUMINUS_BENCH_EDITOR_FRAMES === "1",
+  evidence?: { keysMs?: readonly number[]; open?: { bytesAt: number; visibleFrameAt: number; postFrameTaskAt: number } },
 ) {
   const { left, top, width, height } = slot.getBoundingClientRect();
   const other = neighbour.terminal.element;
@@ -304,9 +305,16 @@ export async function editorBenchmark(
           write: () => Promise.reject(new Error("Unexpected editor save")),
         },
       });
-      const shown = await painted(
-        () => line()?.textContent === "line 1" && !!line()?.getClientRects().length,
-      );
+      let visibleFrameAt = NaN;
+      const shown = await painted(() => {
+        const visible = line()?.textContent === "line 1" && !!line()?.getClientRects().length;
+        if (evidence && !evidence.open) {
+          if (!visible) visibleFrameAt = NaN;
+          else if (!Number.isFinite(visibleFrameAt)) visibleFrameAt = performance.now();
+        }
+        return visible;
+      });
+      if (evidence && !evidence.open) evidence.open = { bytesAt: arrived, visibleFrameAt, postFrameTaskAt: shown };
       const content = host.querySelector<HTMLElement>(".cm-content")!;
       const { EditorView } = await import("@codemirror/view");
       const view = EditorView.findFromDOM(content);
@@ -347,6 +355,7 @@ export async function editorBenchmark(
         }
       }, neighbour.terminal);
       results.keys = summarize(latencies);
+      if (evidence) evidence.keysMs = latencies;
       let parsed = false;
       const listener = neighbour.terminal.onWriteParsed(() => {
         parsed = true;
