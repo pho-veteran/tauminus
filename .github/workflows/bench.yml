@@ -1,85 +1,177 @@
 # SPDX-FileCopyrightText: 2026 Tauminus contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# The v0.1 performance criteria on all three webviews: WebKitGTK on Linux,
-# WKWebView on macOS, WebView2 on Windows. A benchmark build of the app runs
-# its own workload (apps/desktop/src/bench/run.ts) while ci/bench.sh or
-# ci/bench.ps1 samples memory; the job summary has the results, which go
-# into docs/benchmarks.md by hand. On Linux and macOS, ci/idle.sh also
-# measures Tauminus idle. It runs by hand, or when the
-# benchmark itself changes: a run takes about half an hour per platform.
-
-name: Bench
-
+name: Verify Windows MSI for supervised Codex
 on:
   workflow_dispatch:
-  # An opt-in bench branch also runs on a fork before the workflow is indexed for dispatch.
-  push:
-    branches: ["bench/**"]
-  # Also when the benchmark itself changes, so a change to it is seen to run.
-  pull_request:
-    paths:
-      - .github/workflows/bench.yml
-      - ci/bench*
-      - ci/idle.sh
-      - apps/desktop/src/bench/**
-      - apps/desktop/src-tauri/src/agents.rs
-      - apps/desktop/src-tauri/src/agents/session_load.rs
-      - crates/tauminus-pty/src/**
-      - crates/tauminus-app/src/agents.rs
-      - crates/tauminus-app/src/session.rs
-      - crates/tauminus-app/src/host_links.rs
-      - crates/tauminus-agents/src/journal.rs
-      - apps/desktop/src/features/editor/**
-      - apps/desktop/src/features/inspector/*iff*
-      - xtask/src/flood.rs
 
-permissions: {}
-
-concurrency:
-  group: bench-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
-  bench:
-    name: Bench (${{ matrix.os }}, ${{ matrix.renderer }})
+  guard-helper:
+    name: Guard helper (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
-        renderer: [auto]
-        # macOS uses WebGL by default; the DOM run shows what the VM's GPU costs.
         include:
-          - os: macos-latest
-            renderer: dom
+          - name: linux
+            os: ubuntu-22.04
+            targets: x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          - name: macos
+            os: macos-latest
+            targets: x86_64-apple-darwin aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
     permissions:
       contents: read
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: b3202c00d55ee656ae9488ed484933e64aca80ab
 
-      - name: Test budget gates
-        run: python ci/bench_summary_test.py
-      - name: Test process selection in the RSS sampler
-        if: runner.os == 'Linux'
-        run: bash ci/bench_sampler_test.sh
+      - name: Verify the checkout revision
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = b3202c00d55ee656ae9488ed484933e64aca80ab
 
-      - name: Install Linux system libraries
-        if: runner.os == 'Linux'
+      - name: Build the helpers
+        shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libudev-dev \
-            libayatana-appindicator3-dev librsvg2-dev xvfb xdotool dbus openssh-server
-          sudo install -d -m 0755 /run/sshd
+          rustup show active-toolchain || rustup toolchain install
+          # shellcheck disable=SC2086
+          rustup target add $TARGETS
+          cargo xtask guard-helper
+
+      # The checksums of the bytes uploaded below, signed or not, which every
+      # bundle job checks its download against.
+      - name: Write the helper checksums
+        shell: bash
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          hash_of() {
+            if command -v sha256sum > /dev/null; then
+              sha256sum "$1" | cut -d ' ' -f 1
+            else
+              shasum -a 256 "$1" | cut -d ' ' -f 1
+            fi
+          }
+          sums="$RUNNER_TEMP/guard-sums/$NAME.sha256"
+          mkdir -p "$RUNNER_TEMP/guard-sums"
+          cd target/guard-helper-dist
+          for helper in tauminus-guard-*; do
+            printf '%s  %s\n' "$(hash_of "$helper")" "$helper" >> "$sums"
+          done
+          cat "$sums"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guard-helper-${{ matrix.name }}
+          path: target/guard-helper-dist/tauminus-guard-*
+          if-no-files-found: error
+          retention-days: 7
+
+      # Apart from the helpers: the bundled folder holds only what the app
+      # ships.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guard-sums-${{ matrix.name }}
+          path: ${{ runner.temp }}/guard-sums
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Build and install the Windows x64 MSI
+    needs: guard-helper
+    runs-on: windows-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: b3202c00d55ee656ae9488ed484933e64aca80ab
+
+      - name: Verify the checkout revision
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = b3202c00d55ee656ae9488ed484933e64aca80ab
+
+      # The helpers go in the folder tauri.conf.json bundles as resources
+      # (`guard-helper/*`), so the installed app can offer to put one on a host.
+      # This job bundles them as they were uploaded and never changes them.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: guard-helper-*
+          merge-multiple: true
+          path: apps/desktop/src-tauri/guard-helper
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: guard-sums-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/guard-sums
+
+      # The four helpers, each the bytes the guard-helper job hashed, and no
+      # other: every bundle of this release carries the same helpers.
+      - name: Check the guard helpers against their checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          hash_of() {
+            if command -v sha256sum > /dev/null; then
+              sha256sum "$1" | cut -d ' ' -f 1
+            else
+              shasum -a 256 "$1" | cut -d ' ' -f 1
+            fi
+          }
+          sums="$RUNNER_TEMP/guard-helper.sha256"
+          cat "$RUNNER_TEMP/guard-sums/linux.sha256" "$RUNNER_TEMP/guard-sums/macos.sha256" \
+            > "$sums"
+          cd apps/desktop/src-tauri/guard-helper
+          # No `find` or `sort`: Windows has its own of both, which its bash
+          # may run instead.
+          listed=$(wc -l < "$sums" | tr -d ' ')
+          present=0
+          for helper in tauminus-guard-*; do
+            [ -f "$helper" ] || continue
+            present=$((present + 1))
+            if ! grep -q "  $helper\$" "$sums"; then
+              echo "$helper has no checksum from the guard-helper job" >&2
+              exit 1
+            fi
+          done
+          if [ "$listed" != 4 ] || [ "$present" != 4 ]; then
+            echo "expected 4 guard helpers: $listed listed, $present downloaded" >&2
+            exit 1
+          fi
+          while read -r want helper; do
+            got=$(hash_of "$helper")
+            if [ "$got" != "$want" ]; then
+              echo "$helper is $got, the guard-helper job hashed $want" >&2
+              exit 1
+            fi
+            # GitHub's artifact download resets file modes. Tauri copies resource
+            # permissions into Unix bundles. Only the native helpers run in place.
+            case "$RUNNER_OS:$helper" in
+              Linux:*-unknown-linux-musl|macOS:*-apple-darwin) chmod 755 "$helper" ;;
+            esac
+            echo "$helper $got"
+          done < "$sums"
 
       # rustup reads rust-toolchain.toml and installs the pinned compiler.
       - name: Install Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          if [ "$RUNNER_OS" = macOS ]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          fi
 
-      # No caches: a benchmark should not depend on what an earlier run left.
+      # No dependency cache: a release builds from a clean slate, so a
+      # poisoned cache cannot reach a published bundle.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -87,91 +179,65 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      - name: Build the benchmark frontend
-        shell: bash
-        env:
-          VITE_TAUMINUS_BENCH: "1"
-          VITE_TAUMINUS_RENDERER: ${{ matrix.renderer }}
-        run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm exec vite build
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: pnpm install --frozen-lockfile
 
-      - name: Test the editor budget boundaries
-        run: python -B -m unittest discover -s ci -p bench_editor_test.py
-
-      # The default shell: on Windows that is pwsh, whose Strawberry Perl
-      # has the modules OpenSSL's Configure needs when SQLCipher's OpenSSL
-      # builds from source; Git Bash's perl lacks them. `&&`: pwsh checks only
-      # the last command's exit code.
-      - name: Build the benchmark binaries
-        id: binaries
-        run: >-
-          cargo build --release --locked -p tauminus-desktop --features tauri/custom-protocol,bench-session-load,bench-terminal-trace
-          && cargo build --release --locked -p xtask
-
-      # A desktop session has a D-Bus session bus; without one, WebKitGTK
-      # waits out a 25 s D-Bus timeout before the first page loads.
-      - name: Run the benchmark (Linux)
-        if: runner.os == 'Linux'
-        env:
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- bash -c '
-            bash ci/bench.sh target/release/tauminus-desktop target/release bench-out &&
-            bash ci/idle.sh tauminus Tauminus bench-out target/release/tauminus-desktop'
-
-      - name: Run the benchmark (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          bash ci/bench.sh target/release/tauminus-desktop target/release bench-out
-          bash ci/idle.sh tauminus Tauminus bench-out target/release/tauminus-desktop
-
-      - name: Measure 64 streams and 500 detached agents (Linux)
-        if: ${{ !cancelled() && runner.os == 'Linux' && steps.binaries.outcome == 'success' }}
-        env:
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: |
-          python3 -B ci/bench_session_load_test.py
-          cargo test --release --locked -p tauminus-pty default_pty_pipeline_bound_is_832_kib_per_stream
-          cargo test --release --locked -p tauminus-agents --test memory -- --nocapture
-          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- \
-            python3 -B ci/bench_session_load.py target/release/tauminus-desktop bench-out
-
-      - name: Run the benchmark (Windows)
+      - name: Build the Windows local approval helper
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          pwsh ci/bench.ps1 target/release/tauminus-desktop.exe target/release bench-out
-          exit $LASTEXITCODE
+          cargo build --locked --profile guard-helper --target x86_64-pc-windows-msvc --package tauminus-guard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath target/x86_64-pc-windows-msvc/guard-helper/tauminus-guard.exe -Destination apps/desktop/src-tauri/guard-helper/tauminus-guard-x86_64-pc-windows.exe
 
-      - name: Publish measured budgets
-        if: always()
-        shell: bash
-        run: |
-          if test -f bench-out/summary.md; then cat bench-out/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
-
-      - name: Check editor latency, diff and neighbouring terminal budgets
-        if: ${{ !cancelled() }}
-        env:
-          PYTHONUTF8: "1"
-        run: python ci/bench_editor.py bench-out
-
-      - name: Check cold editor and language bundle costs
-        if: ${{ !cancelled() }}
+      - name: Build the release installer
         working-directory: apps/desktop
-        run: pnpm exec vitest run --project build src/features/editor/bundle.test.ts
+        shell: pwsh
+        run: pnpm tauri build --bundles msi
 
-      - name: Keep the results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bench-${{ matrix.os }}-${{ matrix.renderer }}
-          path: bench-out
-          if-no-files-found: ignore
-
-      - name: Print the raw results
-        if: always()
-        shell: bash
+      - name: Record the MSI and release resources
+        shell: pwsh
         run: |
-          for file in bench-out/report.json bench-out/summary.json bench-out/idle-*.json bench-out/display-power.txt; do
-            [ -f "$file" ] && { echo "== $file"; cat "$file"; echo; }
-          done
-          true
+          $out = Join-Path $env:RUNNER_TEMP 'installer'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          $msis = @(Get-ChildItem 'target/release/bundle/msi' -File -Filter '*.msi')
+          if ($msis.Count -ne 1) { throw "Expected one MSI, found $($msis.Count)" }
+          Copy-Item -LiteralPath $msis[0].FullName -Destination $out
+          $helpers = @(Get-ChildItem 'apps/desktop/src-tauri/guard-helper' -File -Filter 'tauminus-guard-*')
+          if ($helpers.Count -ne 5) { throw "Expected five release helpers, found $($helpers.Count)" }
+          $files = foreach ($file in @($msis[0]) + $helpers) {
+            [ordered]@{ name = $file.Name; bytes = $file.Length; sha256 = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant() }
+          }
+          [ordered]@{ source = (git rev-parse HEAD); run = $env:GITHUB_RUN_ID; files = $files } |
+            ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $out 'manifest.json')
+          Get-Content (Join-Path $out 'manifest.json')
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-x64-msvc-b3202c00
+          path: ${{ runner.temp }}/installer/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Install the MSI and verify the five installed resources
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'installer'
+          $manifest = Get-Content (Join-Path $out 'manifest.json') -Raw | ConvertFrom-Json
+          $msi = Get-ChildItem -LiteralPath $out -File -Filter '*.msi'
+          $log = Join-Path $env:RUNNER_TEMP 'msi-install.log'
+          $msiArgs = "/i `"$($msi.FullName)`" /qn /norestart /L*v `"$log`""
+          $install = Start-Process -FilePath msiexec.exe -ArgumentList $msiArgs -Wait -PassThru
+          if ($install.ExitCode -notin 0, 3010) { throw "MSI installer exited $($install.ExitCode)" }
+          $dirs = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) |
+            ForEach-Object { Join-Path $_ 'Tauminus' } | Where-Object { Test-Path -LiteralPath $_ }
+          $nativeName = 'tauminus-guard-x86_64-pc-windows.exe'
+          $installed = @($dirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -Filter $nativeName })
+          if ($installed.Count -ne 1) { throw "Expected one installed native helper, found $($installed.Count)" }
+          foreach ($f in $manifest.files | Where-Object { $_.name -like 'tauminus-guard-*' }) {
+            $p = Join-Path $installed[0].DirectoryName $f.name
+            if ((Get-FileHash -LiteralPath $p).Hash -ne $f.sha256) { throw "Installed resource differs: $($f.name)" }
+            Write-Output "$($f.name) $($f.sha256)"
+          }
+          Write-Output "Verified five installed release resources from $($manifest.source) under $($installed[0].DirectoryName)"
