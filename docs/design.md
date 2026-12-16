@@ -37,8 +37,10 @@ hand a proposal to another contributor.
 decision, steps to repeat and limits of the evidence. Use the
 [component inventory](design-inventory.md) to check imports and callers.
 Its [search boundary](design-inventory.md#search-boundary) explains why a
-dynamic lookup can need manual inspection. Source and Chromium observations
-below refer to `2fee09b9`. A source match alone cannot prove a state ran.
+dynamic lookup can need manual inspection. The inventory describes product
+declarations at `2fee09b9`. Test links follow this checkout. The Lab,
+gallery and workspace checks below ran in Chromium at `b7968c34`.
+A source match alone cannot prove a state ran.
 
 <a name="button-disabled"></a>
 
@@ -187,6 +189,11 @@ pnpm --filter @tauminus/desktop e2e e2e/tree-menus.spec.ts -g "mouse and keyboar
 3. On **dev-box**, press Shift+F10 or the Menu key. Expect **Actions for
    dev-box**. Escape dismisses the menu and returns focus to **dev-box**.
    Right-click and **More actions for dev-box** open the same actions.
+
+At phone width, open **Hosts → More actions for dev-box**. Find **Add project…**
+in the sheet. Escape dismisses a visible tooltip first, then closes the sheet
+and returns focus to the actions button. See the
+[phone check](../apps/desktop/e2e/design-lab.spec.ts#L83-L106).
 
 **Evidence.** The menu test compares all four triggers and checks focus
 return. [Tree key handling](../apps/desktop/src/features/hosts/host-tree.ts#L480-L515)
