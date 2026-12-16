@@ -7,8 +7,8 @@ jump to a declaration and can change without changing its identity.
 
 | Task | Key | Where to look |
 | --- | --- | --- |
-| Why is Upload unavailable? | `design/Button.tsx#Button` | [Gallery](../apps/desktop/src/design/gallery.tsx#L46-L58) → [Button](../apps/desktop/src/design/Button.tsx#L63-L111) → [Reason](../apps/desktop/src/design/reason.tsx#L9). Compare [Signing in](../apps/desktop/src/features/hosts/AddHostDialog.tsx#L556) and the [tooltip test](../apps/desktop/e2e/design-primitives.spec.ts#L155). |
-| Which busy mark does Saving use? | `design/Button.tsx#Spinner` | [Button](../apps/desktop/src/design/Button.tsx#L99) and [Pill](../apps/desktop/src/design/Pill.tsx#L29) render it. Check both [motion settings](../apps/desktop/e2e/design-primitives.spec.ts#L35-L69). |
+| Why is Upload unavailable? | `design/Button.tsx#Button` | [Gallery](../apps/desktop/src/design/gallery.tsx#L46-L58) → [Button](../apps/desktop/src/design/Button.tsx#L63-L111) → [Reason](../apps/desktop/src/design/reason.tsx#L9). Compare [Signing in](../apps/desktop/src/features/hosts/AddHostDialog.tsx#L556) and the [tooltip test](../apps/desktop/e2e/design-primitives.spec.ts#L231-L249). |
+| Which busy mark does Saving use? | `design/Button.tsx#Spinner` | [Button](../apps/desktop/src/design/Button.tsx#L99) and [Pill](../apps/desktop/src/design/Pill.tsx#L29) render it. Check both [motion settings](../apps/desktop/e2e/design-primitives.spec.ts#L35-L70). |
 | Where is the host menu? | `features/hosts/HostTree.tsx#HostRow` | [HostTree](../apps/desktop/src/features/hosts/HostTree.tsx#L659) owns this private row. Use [ten-hosts](../apps/desktop/e2e/fixtures/scenarios.ts#L82), open the sidebar and focus dev-box. See the [tree tests](../apps/desktop/src/features/hosts/HostTree.test.tsx#L385). |
 
 The [SSH prompt Button](../apps/desktop/src/features/ssh/PromptDialog.tsx#L291)
