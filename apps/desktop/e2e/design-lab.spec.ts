@@ -1,13 +1,33 @@
 // SPDX-FileCopyrightText: 2026 Tauminus contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, test, type FrameLocator, type Page } from "@playwright/test";
+import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import inventory from "../design-catalogue/inventory.json" with { type: "json" };
 
 const lab = "/design-gallery.html#lab";
 const pane = (page: Page, side: "Left" | "Right") =>
   page.frameLocator(`iframe[title="${side} preview"]`);
 const upload = (frame: FrameLocator) => frame.getByRole("button", { name: "Upload" });
 const count = (frame: FrameLocator) => frame.getByRole("status", { name: "Actions" });
+
+const fork = "https://github.com/pho-veteran/tauminus/blob/";
+const branch = fork + "feat/design-system-lab/";
+const tests = {
+  "button-disabled": "e2e/design-primitives.spec.ts",
+  saving: "src/design/Button.test.tsx",
+  "host-row": "e2e/tree-menus.spec.ts",
+};
+
+async function expectReferences(scope: Page | Locator, id: keyof typeof tests) {
+  await expect(scope.getByRole("link", { name: "Guide", exact: true })).toHaveAttribute(
+    "href",
+    branch + "docs/design.md#" + id,
+  );
+  await expect(scope.getByRole("link", { name: "Test", exact: true })).toHaveAttribute(
+    "href",
+    branch + "apps/desktop/" + tests[id],
+  );
+}
 
 async function choose(frame: FrameLocator | Page, field: string, option: string) {
   await frame.getByLabel(field, { exact: true }).click();
@@ -18,6 +38,9 @@ test("search separates declarations, narrows paths and clears empty filters", as
   await page.goto(lab);
   const search = page.getByRole("searchbox", { name: "Search components" });
   const results = page.getByRole("list", { name: "Results" });
+  const row = (id: string) => results.getByRole("listitem").filter({ hasText: "Lab / " + id });
+  await expectReferences(row("saving"), "saving");
+  await expectReferences(row("host-row"), "host-row");
   await search.fill("Button");
   await expect(search).toBeFocused();
   await expect(results.getByRole("link", { name: /^Button \//u })).toBeVisible();
@@ -42,12 +65,20 @@ test("search separates declarations, narrows paths and clears empty filters", as
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("");
   await search.fill("Upload");
+  await expectReferences(row("button-disabled"), "button-disabled");
   await results.getByRole("link", { name: /^Button \//u }).click();
   await expect(page).toHaveURL(/#lab\/button-disabled$/u);
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  await expect(page.getByRole("link", { name: "Test", exact: true })).toHaveAttribute(
+  await expectReferences(page, "button-disabled");
+  const source = fork + inventory.revision + "/apps/desktop/src/";
+  await expect(page.getByRole("link", { name: "Source" })).toHaveAttribute(
     "href",
-    /design-primitives.spec.ts/u,
+    source + "design/Button.tsx#L63",
+  );
+  await page.getByText(/^Where used/u).click();
+  await expect(page.getByRole("link", { name: "apps/desktop/src/app/Frame.tsx" })).toHaveAttribute(
+    "href",
+    source + "app/Frame.tsx",
   );
 });
 
@@ -55,10 +86,7 @@ test("HostRow opens the real tree and history restores clean cases", async ({ pa
   await page.goto(lab + "/button-disabled");
   await pane(page, "Right").getByLabel("Label", { exact: true }).fill("Only in this example");
   await page.getByRole("link", { name: "HostRow" }).click();
-  await expect(page.getByRole("link", { name: "Test", exact: true })).toHaveAttribute(
-    "href",
-    /tree-menus.spec.ts/u,
-  );
+  await expectReferences(page, "host-row");
   await page.getByRole("link", { name: "Open ten-hosts workspace" }).press("Enter");
   const app = page.getByTitle("App Preview").contentFrame();
   const host = app.getByRole("treeitem", { name: "dev-box", exact: true });
@@ -290,6 +318,7 @@ test("state, actions, display and reset stay in their own document", async ({ pa
 test("Saving respects both pane and system motion through Button and Pill", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(lab + "/saving");
+  await expectReferences(page, "saving");
   const left = pane(page, "Left");
   const right = pane(page, "Right");
   await Promise.all(
