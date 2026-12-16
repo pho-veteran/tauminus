@@ -13,7 +13,7 @@ import type {
   ZmodemView,
 } from "./bindings.ts";
 import type { FakeProjects } from "./fake-projects.ts";
-import { readSeed } from "./fake-seed.ts";
+import { isSeedDestination, readSeed } from "./fake-seed.ts";
 import { FAKE_LOCAL_SHELLS, fakeInventory } from "./fake-preflight.ts";
 import type { ZmodemClient } from "./zmodem.ts";
 import {
@@ -587,7 +587,10 @@ async function fakeSsh(
 ): Promise<string> {
   // The fake host book always has a local username for its display targets.
   if (!spec.target) throw fail("connect_failed", "The fake host has no resolved SSH target.");
-  return fakeHostAuth(spec.target.destination, events.onPrompt);
+  const { destination } = spec.target;
+  if (isSeedDestination(spec.hostId, destination.host, destination.port))
+    return `Welcome to ${destination.host}\r\n`;
+  return fakeHostAuth(destination, events.onPrompt);
 }
 
 /** Fake sessions that open a local shell in any project. */

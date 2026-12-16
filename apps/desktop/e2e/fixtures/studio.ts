@@ -7,6 +7,7 @@ import { fakeLayout } from "../../src/ipc/fake-layout.ts";
 import { fakeSeededProjects, type Seed } from "../../src/ipc/fake-seed.ts";
 import { fakeWorkspace } from "../../src/ipc/fake-workspace.ts";
 import { TEN_HOSTS } from "./data.ts";
+import { prepareStudioGit } from "./studio-git.ts";
 
 const ansi = (code: number, line: string) => `\u001b[${code}m${line}\u001b[0m`;
 
@@ -20,6 +21,7 @@ export async function preparePreview(studio: boolean): Promise<void> {
   if (!TEN_HOSTS?.hosts.some((host) => host.id === "dev-box"))
     throw new Error("Missing sample hosts");
   fakeInventory.now = Date.now();
+  fakeInventory.seedSystem(null, "Windows", "x86_64", "11", null);
   for (const id of ["dev-box", "gpu-lab", "staging"])
     fakeInventory.seedSystem(id, "Linux", "x86_64", "6.8", "ubuntu");
   for (const id of ["ci-runner-02", "db-replica", "prod-web"])
@@ -28,7 +30,8 @@ export async function preparePreview(studio: boolean): Promise<void> {
   fakeInventory.seedSystem("build-mac", "Darwin", "arm64", "24.5.0", null);
   fakeInventory.seedSystem("pi-lab", "Linux", "aarch64", "6.6", "raspbian");
   if (!studio) {
-    globalThis.tauminusSeed = TEN_HOSTS;
+    globalThis.tauminusSeed = { ...TEN_HOSTS, appPreview: true };
+    await fakeInventory.run(null);
     return;
   }
   fakeInventory.seedSystem("docs-preview", "Linux", "x86_64", "6.12", "alpine");
@@ -36,6 +39,7 @@ export async function preparePreview(studio: boolean): Promise<void> {
   const runtimes: NonNullable<Seed["runtimes"]> = {};
   const seed: Seed = {
     ...TEN_HOSTS,
+    appPreview: true,
     hosts: [
       ...TEN_HOSTS.hosts,
       {
@@ -48,6 +52,7 @@ export async function preparePreview(studio: boolean): Promise<void> {
     runtimes,
   };
   globalThis.tauminusSeed = seed;
+  await fakeInventory.run(null);
   globalThis.tauminusLink = { runtime: { kind: "running", version: "3.4" }, runtimes: ["tmux"] };
   for (const { id } of TEN_HOSTS.hosts) setFakeLink(id, { kind: "connected" });
   const client = await fakeSeededProjects();
@@ -80,6 +85,8 @@ export async function preparePreview(studio: boolean): Promise<void> {
     file(models.projectId, "metrics.json", '{"samples": 2400, "recall": 0.94}'),
     file(ci.projectId, "checks.yml", "steps:\n  - pnpm test\n  - pnpm build"),
   ];
+
+  prepareStudioGit(projects, seed.files);
 
   // Keep the selected project in view without expanding every other host.
   await fakeLayout({ storage: sessionStorage }).saveOpenBranches({
@@ -142,7 +149,7 @@ export async function preparePreview(studio: boolean): Promise<void> {
             text: question,
             keys: [
               ["y", "Keep boost"],
-              ["n", "Revert"],
+              ["n", "Request revert"],
             ],
           },
         ];
@@ -165,7 +172,7 @@ export async function preparePreview(studio: boolean): Promise<void> {
       ansi(32, "+   ? base + 2 : base;"),
       "Top hit is now Orion",
       ansi(35, question),
-      "[y] Keep  [n] Revert",
+      "[y] Keep  [n] Request revert",
     ],
     "codex",
     "needsInput",

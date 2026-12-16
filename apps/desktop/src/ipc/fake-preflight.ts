@@ -6,6 +6,7 @@
 // the last known facts, and a terminal launch reads the default at the moment it opens.
 
 import type { CapabilityView, DiscoveryView, InventoryView, ProbeView } from "./bindings.ts";
+import { previewUser, readSeed } from "./fake-seed.ts";
 import type { PreflightClient } from "./preflight.ts";
 import { type LocalShellView, SessionCommandError } from "./sessions.ts";
 
@@ -57,22 +58,44 @@ const capability = (enabled: boolean, reason: string | null): CapabilityView => 
   reason,
 });
 
-function foundProbes(host: string | null, now: number, system?: DiscoveryView): ProbeView[] {
-  const shells =
-    host === null
+function foundProbes(
+  host: string | null,
+  now: number,
+  system: DiscoveryView | undefined,
+  account: string | undefined,
+): ProbeView[] {
+  const windows = system?.name === "Windows";
+  const shells = windows
+    ? [
+        fact("pwsh", String.raw`C:\Program Files\PowerShell\7\pwsh.exe`, "7.5", "unknown", true),
+        fact("cmd", String.raw`C:\Windows\System32\cmd.exe`, "10.0"),
+      ]
+    : host === null
       ? FAKE_LOCAL_SHELLS.map((s) => fact(s.name, s.path, `${s.name} 5`, "unknown", s.default))
       : REMOTE_SHELLS.map((s, i) => fact(s.name, s.path, `${s.name} 5`, "unknown", i === 0));
+
+  const seed = readSeed();
+  const sessions = host === null || !seed?.appPreview ? undefined : seed.runtimes?.[host]?.sessions;
+  const running = (cli: string) => sessions?.some((s) => s.windows.some((w) => w.name === cli));
+  const executable = (name: string) => (windows ? `C:\\Tools\\${name}.exe` : "/usr/bin/" + name);
+  function agent(group: string, installed: boolean | undefined) {
+    return installed
+      ? probe(group, "found", now, [fact(group, executable(group), null)])
+      : probe(group, "notFound", now, [], "not installed");
+  }
   return [
     probe("os", "found", now, [
       system ?? { ...fact("Linux", "x86_64", "6.12"), distroId: "ubuntu" },
     ]),
     probe("shells", "found", now, shells),
-    probe("access", "found", now, [fact("dev", "1000", null)]),
-    probe("claude", "notFound", now, [], "not installed"),
-    probe("codex", "found", now, [fact("codex", "/usr/bin/codex", "codex 1.0", "signedIn")]),
-    probe("opencode", "found", now, [fact("opencode", "/usr/bin/opencode", "1.0")]),
-    probe("gemini", "notFound", now, [], "not installed"),
-    probe("runtimes", "found", now, [fact("tmux", "/usr/bin/tmux", "tmux 3.4")]),
+    probe("access", "found", now, [fact(account ?? "dev", windows ? "" : "1000", null)]),
+    agent("claude", running("claude-code")),
+    probe("codex", "found", now, [fact("codex", executable("codex"), "codex 1.0", "signedIn")]),
+    probe("opencode", "found", now, [fact("opencode", executable("opencode"), "1.0")]),
+    agent("gemini", running("gemini-cli")),
+    windows
+      ? probe("runtimes", "unsupported", now, [], "tmux requires a POSIX environment")
+      : probe("runtimes", "found", now, [fact("tmux", "/usr/bin/tmux", "tmux 3.4")]),
   ];
 }
 
@@ -98,7 +121,7 @@ export class FakeInventory implements PreflightClient {
 
   /** A previous OS check, without inventing successful checks for shells or tools. */
   seedSystem(
-    host: string,
+    host: string | null,
     name: string,
     arch: string,
     release: string,
@@ -110,11 +133,19 @@ export class FakeInventory implements PreflightClient {
 
   #view(host: string | null): InventoryView {
     const stored = this.#hosts.get(host) ?? { probes: [], defaultShell: null };
-    const checked = stored.probes.some((p) => p.group === "runtimes" && p.status === "found");
+    const runtime = stored.probes.find((p) => p.group === "runtimes");
+    const checked = runtime?.status === "found";
     return {
       probes: stored.probes.map((p) => ({ ...p, data: p.data.map((d) => ({ ...d })) })),
       defaultShell: stored.defaultShell,
-      tmuxControl: capability(checked, checked ? null : "runtime has not been checked"),
+      tmuxControl: capability(
+        checked,
+        checked
+          ? null
+          : runtime?.status === "unsupported"
+            ? runtime.reason
+            : "runtime has not been checked",
+      ),
       herdrBackgroundSessions: capability(
         false,
         "Herdr session discovery requires an explicit rescan",
@@ -126,7 +157,13 @@ export class FakeInventory implements PreflightClient {
     return Promise.resolve(this.#view(host));
   }
 
-  run(host: string | null): Promise<InventoryView> {
+  async run(host: string | null): Promise<InventoryView> {
+    const seed = readSeed();
+    const account = !seed?.appPreview
+      ? undefined
+      : host === null
+        ? seed.home?.split("\\").at(-1)
+        : await previewUser(host);
     this.now += 1000;
     const before = this.#hosts.get(host);
     if (this.failChecksWith !== undefined) {
@@ -153,14 +190,14 @@ export class FakeInventory implements PreflightClient {
         };
       });
       this.#hosts.set(host, { probes, defaultShell: before?.defaultShell ?? null });
-      return Promise.resolve(this.#view(host));
+      return this.#view(host);
     }
     const system = before?.probes.find((p) => p.group === "os")?.data[0];
-    const probes = foundProbes(host, this.now, system);
+    const probes = foundProbes(host, this.now, system, account);
     const kept = before?.defaultShell;
     const stillThere = probes.find((p) => p.group === "shells")?.data.some((d) => d.path === kept);
     this.#hosts.set(host, { probes, defaultShell: stillThere ? (kept ?? null) : null });
-    return Promise.resolve(this.#view(host));
+    return this.#view(host);
   }
 
   setDefaultShell(host: string | null, path: string | null): Promise<InventoryView> {

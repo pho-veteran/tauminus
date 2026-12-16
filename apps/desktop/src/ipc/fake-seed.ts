@@ -13,6 +13,7 @@ import type {
   AgentStartView,
   SessionInventoryView,
 } from "./bindings.ts";
+import type { fakeHosts } from "./fake-hosts.ts";
 import type { FakeProjects, FakeRepo } from "./fake-projects.ts";
 
 export interface FakeWindow {
@@ -54,6 +55,8 @@ export interface SeedAgentQuestion {
 }
 
 export interface Seed {
+  /** App Preview's saved addresses have interactive, in-memory shells. */
+  appPreview?: boolean;
   agentQuestions?: readonly SeedAgentQuestion[];
   /** A fake CLI that reports idle from its hook after launch. */
   idleAgent?: Pick<AgentStartView, "hostId" | "projectId" | "cli">;
@@ -82,11 +85,27 @@ export function readSeed(): Seed | undefined {
   return globalThis.tauminusSeed;
 }
 
-let liveHosts: { seed: Seed | undefined; ids: () => readonly string[] } | undefined;
+export function isSeedDestination(id: string | null | undefined, address: string, port: number) {
+  const seed = readSeed();
+  return (
+    seed?.appPreview &&
+    seed.hosts.some(
+      (host) => host.id === id && host.address === address && (host.settings?.port ?? 22) === port,
+    )
+  );
+}
+
+let liveHosts: { seed: Seed | undefined; client: ReturnType<typeof fakeHosts> } | undefined;
 
 /** The same inventory the running e2e app edits after loading its seed. */
-export function setFakeProjectHosts(ids: () => readonly string[]): void {
-  liveHosts = { seed: readSeed(), ids };
+export function setFakeHosts(client: ReturnType<typeof fakeHosts>): void {
+  liveHosts = { seed: readSeed(), client };
+}
+
+export async function previewUser(host: string): Promise<string | undefined> {
+  if (!liveHosts || liveHosts.seed !== readSeed()) return undefined;
+  const { hosts } = await liveHosts.client.list();
+  return hosts.find((row) => row.id === host)?.target?.destination.user;
 }
 
 /**
@@ -111,7 +130,8 @@ async function seedProjects(seed: Seed | undefined): Promise<FakeProjects> {
   const home = seed?.home ?? "/home/me";
   const homeFolder = { host: null, path: home };
   const initialIds = seed?.hosts.map((host) => host.id) ?? [];
-  const hostIds = () => (liveHosts && liveHosts.seed === seed ? liveHosts.ids() : initialIds);
+  const hostIds = () =>
+    liveHosts && liveHosts.seed === seed ? liveHosts.client.ids() : initialIds;
   if (!seed) return fakeProjects({ home, folders: [homeFolder], hosts: hostIds });
   const client = fakeProjects({
     home,
