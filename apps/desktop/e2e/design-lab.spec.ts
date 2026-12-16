@@ -115,11 +115,15 @@ test("phone keyboard users can clear filters, leave both panes and reset", async
   await page.getByRole("link", { name: "Button", exact: true }).press("Enter");
   const left = pane(page, "Left");
   const right = pane(page, "Right");
+  await right.getByLabel("Disabled", { exact: true }).uncheck();
   await left.getByLabel("Motion", { exact: true }).press("Tab");
   const reset = page.getByRole("button", { name: "Reset right" });
   await expect(reset).toBeFocused();
   await reset.press("Enter");
   await expect(reset).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(upload(right)).toBeDisabled();
+  await expect(upload(right)).toBeFocused();
   await right.getByLabel("Motion", { exact: true }).press("Tab");
   await expect(page.getByLabel("Button corner radius")).toBeFocused();
   const headings = page.getByRole("heading", { name: /^(Left|Right)$/u });
@@ -250,6 +254,7 @@ test("state, actions, display and reset stay in their own document", async ({ pa
   await right.getByLabel("Disabled", { exact: true }).click();
   await upload(right).click();
   await expect(count(right)).toHaveText("Actions 1");
+  await expect(count(right)).toMatchAriaSnapshot('- status "Actions": "1"');
   await right.getByLabel("Busy", { exact: true }).click();
   await upload(right).press("Enter");
   await expect(upload(right)).toHaveAttribute("aria-busy", "true");
@@ -313,3 +318,80 @@ test("Saving respects both pane and system motion through Button and Pill", asyn
     }),
   );
 });
+
+function placeholder(el: Element) {
+  const { color, opacity } = getComputedStyle(el, "::placeholder");
+  return { color, opacity };
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`Lab controls keep readable text in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto(lab);
+    const search = page.getByRole("searchbox", { name: "Search components" });
+    const { muted, fill, primary, onPrimary } = await search.evaluate((el) => {
+      const style = getComputedStyle(el);
+      // Resolve the fill's color-mix() the same way as the input background.
+      const sample = document.createElement("span");
+      sample.style.backgroundColor = "var(--tm-fill)";
+      el.after(sample);
+      const resolvedFill = getComputedStyle(sample).backgroundColor;
+      sample.remove();
+      return {
+        muted: style.getPropertyValue("--tm-muted"),
+        fill: resolvedFill,
+        primary: style.getPropertyValue("--tm-primary"),
+        onPrimary: style.getPropertyValue("--tm-on-primary"),
+      };
+    });
+    const hint = { color: muted, opacity: "1" };
+    await expect(search).toHaveCSS("background-color", fill);
+    expect(await search.evaluate(placeholder)).toEqual(hint);
+
+    const reset = page.getByRole("button", { name: "Reset draft" });
+    await expect(reset).toBeDisabled();
+    await expect(reset).toHaveAccessibleDescription("The draft is empty");
+    await expect(reset).toHaveCSS("color", muted);
+    await expect(reset).toHaveCSS("opacity", "1");
+    await expect(reset.getByText("Reset draft")).toHaveCSS("opacity", "1");
+    await expect(reset).toHaveCSS("border-style", "dashed");
+
+    await page.getByRole("link", { name: "Button", exact: true }).click();
+    const frame = pane(page, "Right");
+    if (colorScheme === "dark") await choose(frame, "Theme", "Dark");
+    const label = frame.getByRole("textbox", { name: "Label" });
+    const reason = frame.getByRole("textbox", { name: "Reason" });
+    await label.clear();
+    await reason.clear();
+    expect(await label.evaluate(placeholder)).toEqual(hint);
+    expect(await reason.evaluate(placeholder)).toEqual(hint);
+
+    const apply = page.getByRole("button", { name: "Apply to app preview" });
+    const caption = apply.getByText("Apply to app preview");
+    // Keep the pair verified by theme-contrast.test.ts intact through hover and press.
+    async function checkPrimary() {
+      await expect(apply).toHaveCSS("filter", "none");
+      await expect(apply).toHaveCSS("opacity", "1");
+      await expect(apply).toHaveCSS("background-color", primary);
+      await expect(caption).toHaveCSS("color", onPrimary);
+      await expect(caption).toHaveCSS("opacity", "1");
+      await expect(caption).toHaveCSS("text-decoration-line", "underline");
+    }
+    await apply.hover();
+    await checkPrimary();
+    await page.mouse.down();
+    await checkPrimary();
+    await page.mouse.up();
+
+    await page.getByRole("link", { name: "App Preview", exact: true }).click();
+    const resume = page.getByRole("button", { name: "Return to workspace" });
+    const shortcut = resume.getByText("F6");
+    await expect(resume).toHaveCSS("opacity", "1");
+    await expect(shortcut).toHaveCSS("color", muted);
+    await expect(shortcut).toHaveCSS("opacity", "1");
+    await resume.hover();
+    await expect(resume).toHaveCSS("opacity", "1");
+    await expect(shortcut).toHaveCSS("color", muted);
+    await expect(shortcut).toHaveCSS("opacity", "1");
+  });
+}

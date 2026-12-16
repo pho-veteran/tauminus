@@ -345,3 +345,23 @@
     height: 580px;
   }
 }
+
+/* Keep the Lab controls readable without changing the samples on stage. */
+:is(.lab-search, .lab-controls) input::placeholder {
+  color: var(--tm-muted);
+}
+.lab-bar .tm-btn-ghost[aria-disabled="true"] {
+  opacity: 1;
+  border: 1px dashed var(--tm-line-strong);
+}
+.lab-bar kbd {
+  opacity: 1;
+}
+.lab-appearance .tm-btn-primary {
+  filter: none;
+}
+.lab-appearance .tm-btn-primary:is(:hover, :active):not([aria-disabled="true"]) .tm-btn-text {
+  line-height: 1.5;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

@@ -20,7 +20,6 @@ function Pane({
   onReset?: (() => void) | undefined;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [version, setVersion] = useState(0);
   useEffect(() => {
     const doc = frame.current?.contentDocument;
     if (doc) setAppearance(doc, appearance);
@@ -33,7 +32,7 @@ function Pane({
           icon={<Undo />}
           onClick={() => {
             onReset?.();
-            setVersion((n) => n + 1);
+            frame.current?.contentWindow?.dispatchEvent(new Event("lab-reset"));
           }}
         >
           Reset {side.toLowerCase()}
@@ -43,7 +42,6 @@ function Pane({
       {/* oxlint-disable-next-line react/iframe-missing-sandbox -- Fixed gallery routes run trusted React and need same-origin style access. */}
       <iframe
         ref={frame}
-        key={version}
         title={`${side} preview`}
         src={"/design-gallery.html#preview/" + id}
         onLoad={(e) => {

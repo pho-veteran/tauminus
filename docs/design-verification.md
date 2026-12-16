@@ -62,8 +62,9 @@ a screen reader and record its version, the browser and what it announced.
 - [ ] **Saving.** Check Button and Pill for the same text with a turning arc
   of at most 16 px. Check the static mark with OS reduced motion and again
   with the pane override alone.
-- [ ] **HostRow.** In the real `ten-hosts` tree, keep Home selected and focus
-  dev-box. Use Left to hide cloudops-copilot and Right to restore it. Open the
+- [ ] **HostRow.** In App Preview, press F6 to leave the terminal. Tab to
+  This computer, then use Down to reach dev-box without changing the Home
+  selection. Use Left to hide cloudops-copilot and Right to restore it. Open the
   menu with Shift+F10 and press Escape to return focus to dev-box. Verify Home
   still has `aria-selected="true"`. Check for off-origin requests and sockets
   from startup through dismissal. Repeat through the HostRow link.
@@ -141,6 +142,39 @@ recapture unintended changes before closing.
 | ten-hosts-desktop-light | | | |
 | ten-hosts-phone-dark | | | |
 | ten-hosts-phone-light | | | |
+
+## Desktop reader and contrast observations
+
+The follow-up to [#11](https://github.com/pho-veteran/tauminus/pull/11)
+used Orca 48.6, AT-SPI 2.58.3 and Chromium 149.0.7827.53 on Alpine Linux.
+The gallery ran in e2e mode with a local copy of the catalogue, the bundled
+icon entry and loopback networking. The observations below come from
+Orca's speech log and the focused element after each keystroke.
+
+| Path | Observed result |
+| --- | --- |
+| Upload | Tab from the heading reached Guide, Source, Test, Where used, Reset left and Upload. Both panes announced “Upload button grayed” and “Connect the host first”. |
+| Right pane | Space on Disabled, Shift+Tab and Enter announced “Actions 1” once. The left count stayed at zero. Shift+Tab and Enter kept focus on Reset right. The next Tab reached unavailable Upload. |
+| Saving | Orca read “Saving button grayed”. Down reached “Saving” for the adjacent Pill. Motion was checked visually and in Chromium tests. |
+| HostRow | F6 left Terminal input. Focus moved by Tab to This computer and by Down to dev-box. Home stayed selected. The speech log omitted intermediate rows. Left and Right announced “collapsed” and “expanded”. Shift+F10 announced “Actions for dev-box menu”. Escape returned to dev-box. |
+| Add host | Ctrl+Shift+O opened Quick connect. Four Tabs reached Name. After typing “Sample machine”, F6, Enter, Tab, Enter and F6 returned to the same input. Orca read “Name entry Sample machine”. |
+
+The reader run used an empty draft. The separate two-edit browser check
+above verifies style changes. This run used a virtual display with keyboard
+input. Native webviews, physical touch input and on-screen keyboards remain
+unverified.
+
+In Chromium 159, the minimum measured contrast among the changed Lab controls
+was 4.58:1 on dark **Apply to app preview** during hover and press. Review
+the search and editor placeholders, empty **Reset draft** and the **F6**
+hint in both themes. Measure opacity and filters as well as token colours.
+
+The product still needs a separate I11 decision. Examples in the unchanged
+`ten-hosts` workspace include the light **Filter files** placeholder (3.82:1),
+light selected project metadata (3.91:1) and dark phone **Add project**
+(3.99:1). The shared unavailable Upload example measured 3.30:1 in light
+mode. Keep these findings separate from the dim-text exception and from
+the Lab's own controls. No product token or contrast threshold changed.
 
 ## Review matrix
 

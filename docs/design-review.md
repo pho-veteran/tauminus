@@ -123,7 +123,8 @@ same code, compare separate revisions before proposing a new default.
 ## Propose a change to Add project on a host
 
 Follow `#lab/host-row` into App Preview. The gallery's dev-box is only a
-menu sample. On desktop, in Hosts and projects, arrow to dev-box, press Shift+F10,
+menu sample. On desktop, press F6 to leave the terminal, then Tab to
+**This computer** in Hosts and projects. Move down to dev-box, press Shift+F10,
 find “Add project…” and press Escape. Check focus returns to dev-box.
 At phone width, open Hosts and choose **More actions for dev-box**.
 Find “Add project…” in the sheet. If the Close tooltip is showing, press

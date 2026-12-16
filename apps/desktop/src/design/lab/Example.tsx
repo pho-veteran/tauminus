@@ -90,7 +90,10 @@ function Upload({ saving }: { saving: boolean }) {
           {label.trim() || "Upload"}
         </Button>
         {saving && <Pill tone="busy">Saving</Pill>}
-        <output aria-label="Actions">Actions {actions}</output>
+        <output aria-label="Actions">
+          <span aria-hidden="true">Actions </span>
+          {actions}
+        </output>
         {disabled && (
           <p className="lab-reason" aria-hidden="true">
             {effectiveReason}
