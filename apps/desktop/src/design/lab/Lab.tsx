@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
 import { Button, TooltipLayer } from "../index.ts";
@@ -176,8 +177,9 @@ function Lab() {
               <section className="lab-message">
                 <h2>Find dev-box in the sample workspace</h2>
                 <p>
-                  On desktop, move down to dev-box in Hosts and projects. Press Shift+F10 for its
-                  actions and Escape to return focus to the host.
+                  On desktop, press F6 to leave the terminal. Tab to This computer in Hosts and
+                  projects, then use Down to reach dev-box. Press Shift+F10 for its actions and
+                  Escape to return focus to the host.
                 </p>
                 <p>
                   On a phone, open Hosts and choose More actions for dev-box. Find Add project… and
@@ -216,8 +218,13 @@ export function mountLab(root: HTMLElement) {
   }
   const example = examples.find((id) => hash === "#preview/" + id);
   const view = createRoot(root);
-  if (example) view.render(<Example id={example} />);
-  else if (window !== window.top || hash.startsWith("#preview/"))
+  if (example) {
+    // Replace the old control before a fast Tab can focus it and lose focus on unmount.
+    let version = 0;
+    const render = () => view.render(<Example key={version++} id={example} />);
+    window.addEventListener("lab-reset", () => flushSync(render));
+    render();
+  } else if (window !== window.top || hash.startsWith("#preview/"))
     view.render(
       <p role="alert">
         Preview unavailable.{" "}

@@ -181,7 +181,8 @@ pnpm --filter @tauminus/desktop e2e e2e/tree-menus.spec.ts -g "mouse and keyboar
 
 1. The test seeds `/` with [TEN_HOSTS](../apps/desktop/e2e/fixtures/data.ts#L90-L96)
    before navigation, the same seed as [ten-hosts](../apps/desktop/e2e/fixtures/scenarios.ts#L82-L92).
-   Focus the tree and use Up or Down to reach **dev-box**.
+   In App Preview, F6 moves focus from the terminal to **Original**. Tab to
+   **This computer** in the tree and use Down to reach **dev-box**.
 2. The host starts open. Left collapses it, Right expands it and another
    Right enters **Synapse**. Left on a closed child moves to its parent.
    If the child is open, Left first collapses it. Enter or Space on the
