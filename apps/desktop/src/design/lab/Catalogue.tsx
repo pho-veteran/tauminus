@@ -59,6 +59,7 @@ export function useCatalogue() {
 }
 
 const fork = "https://github.com/pho-veteran/tauminus/blob/";
+const lab = fork + "feat/design-system-lab/";
 const access = { index: "Index", module: "Module", private: "Private" };
 const dialogKey = "design/Dialog.tsx#Dialog";
 function caseId(entry: Entry, guide?: Guide) {
@@ -76,11 +77,7 @@ function Links({ data, entry, guide }: { data: Data; entry: Entry; guide: Guide 
   return (
     <div className="lab-links">
       {guide && (
-        <a
-          target="_blank"
-          rel="noreferrer"
-          href={fork + "feat/design-system-lab/docs/design.md#" + guide.anchor}
-        >
+        <a target="_blank" rel="noreferrer" href={lab + "docs/design.md#" + guide.anchor}>
           Guide
         </a>
       )}
@@ -92,7 +89,7 @@ function Links({ data, entry, guide }: { data: Data; entry: Entry; guide: Guide 
         Source
       </a>
       {test && (
-        <a target="_blank" rel="noreferrer" href={blob + test}>
+        <a target="_blank" rel="noreferrer" href={lab + test}>
           Test
         </a>
       )}
