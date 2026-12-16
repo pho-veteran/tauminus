@@ -520,7 +520,10 @@ for (const question of readSeed()?.agentQuestions ?? []) {
 /** Advertise one question on this stream and acknowledge an answer after its write succeeds. */
 export function connectFakeQuestion(
   question: SeedAgentQuestion,
-  terminal: Pick<TerminalSession, "id" | "write">,
+  terminal: Pick<TerminalSession, "id" | "write"> & {
+    writeAnswer?: (hotkey: string) => Promise<void>;
+    answerLine?: (line: string) => boolean;
+  },
   output: (bytes: Uint8Array) => void,
 ): (key: AgentKeyView, revision: string, hotkey: string) => Promise<void> {
   const target = agentKeyId(question.key);
@@ -544,6 +547,22 @@ export function connectFakeQuestion(
     return row?.attached && row.answers === offer;
   };
   let writing = false;
+  const acknowledge = (label: string) => {
+    fakeAgents.report(question.key, {
+      activity: "working",
+      inputKind: null,
+      question: null,
+      answers: null,
+    });
+    output(new TextEncoder().encode(`\r\nAnswer received: ${label}\r\n`));
+  };
+  // The shell has already received the typed line, including Enter.
+  terminal.answerLine = (line) => {
+    const answer = offer.keys.find(([key]) => key === line);
+    if (writing || !answer || !offeredHere()) return false;
+    acknowledge(answer[1]);
+    return true;
+  };
   return async (key, revision, hotkey) => {
     const answer = offer.keys.find(([offeredKey]) => offeredKey === hotkey);
     if (
@@ -557,15 +576,9 @@ export function connectFakeQuestion(
     }
     writing = true;
     try {
-      await terminal.write(hotkey);
-      if (!offeredHere()) return;
-      fakeAgents.report(question.key, {
-        activity: "working",
-        inputKind: null,
-        question: null,
-        answers: null,
-      });
-      output(new TextEncoder().encode(`\r\nAnswer received: ${answer[1]}\r\n`));
+      if (terminal.writeAnswer) await terminal.writeAnswer(hotkey);
+      else await terminal.write(hotkey);
+      if (offeredHere()) acknowledge(answer[1]);
     } finally {
       writing = false;
     }

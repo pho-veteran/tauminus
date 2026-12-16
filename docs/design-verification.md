@@ -31,11 +31,12 @@ $env:TAUMINUS_E2E_PORT = '15326'
 pnpm --filter @tauminus/desktop test:exports
 pnpm --filter @tauminus/desktop test
 pnpm --filter @tauminus/desktop e2e e2e/design-primitives.spec.ts e2e/tree-menus.spec.ts e2e/scenarios.spec.ts --workers=3 --retries=0
-pnpm --filter @tauminus/desktop e2e 'e2e/design-lab.*\.spec\.ts' --workers=3 --retries=0
+pnpm --filter @tauminus/desktop e2e 'e2e/design-lab.*\.spec\.ts' e2e/design-studio.spec.ts e2e/design-stories.spec.ts --workers=3 --retries=0
 pnpm --filter @tauminus/desktop build
 ```
 
-On the integrated candidate, follow the [inventory guide](design-inventory.md).
+On the integrated candidate, [check the guides](design.md#check-the-guides)
+and follow the [inventory guide](design-inventory.md).
 Run `pnpm --filter @tauminus/desktop check:inventory` before regenerating with
 `pnpm --filter @tauminus/desktop inventory` so a rewrite cannot hide stale data.
 Check the diff in a clean checkout. Record both commands and the Lab spec names
@@ -48,21 +49,35 @@ Start `pnpm --filter @tauminus/desktop dev:e2e --port 15326` and open
 descriptions and the focus target after each reset. Repeat the main path with
 a screen reader and record its version, the browser and what it announced.
 
-- [ ] **Lookup.** Follow `button-disabled`, `saving` and `host-row` from guide
-  to example and back. Match each source, caller and test to its inventory key.
+- [ ] **Navigation.** Check that `#lab` and `#lab/button` open **Button** in
+  **Preview** with only Right visible. Switch to **Compare**. Check that
+  the inspector starts on Right. Use **Edit left** and **Edit right** to
+  change each side independently. Check the inspector position on desktop
+  (right) and phone (below the preview). Switch examples with a search
+  active. On a phone, open **Components**. Narrow results with **Filters**
+  and clear them. Try a [story](../apps/desktop/src/design/lab/Stories.tsx)
+  such as **Select** in the preview.
+- [ ] **Lookup.** Follow **Unavailable action** (`#lab/button-disabled`),
+  **Saving** (`#lab/saving`) and **HostRow** (`#lab/host-row`) from guide
+  to example and back. Open **Evidence** in the inspector for runnable
+  cases. Match each source, caller and test to its inventory key.
   Distinguish the shared Button from the private PromptDialog Button. Check
   Textarea in Field and the stated limits of caller discovery. Try an unknown
   case and recover to search by keyboard.
-- [ ] **Upload.** Tab to each Upload. Its name is “Upload” and its description is
+- [ ] **Upload.** Open **Unavailable action** and check that it starts in
+  **Compare**. Tab to each Upload. Its name is “Upload” and its description is
   “Connect the host first”. Check the tooltip and zero actions after Enter,
-  Space and a pointer attempt. Enable the right side and activate once. Expect
-  right 1, left 0. Repeated activation while busy keeps the count. Change both
-  panes independently, including width, theme and density. Reset one, verify
-  the other survives, then reset both and compare with a fresh load.
-- [ ] **Saving.** Check Button and Pill for the same text with a turning arc
-  of at most 16 px. Check the static mark with OS reduced motion and again
-  with the pane override alone.
-- [ ] **HostRow.** In App Preview, press F6 to leave the terminal. Tab to
+  Space and a pointer attempt. Choose **Edit right**, clear **Disabled**
+  in the inspector and activate the right Upload once. Expect right 1,
+  left 0. Enable **Busy** and check that repeated activation keeps the count.
+  Change width, theme and density independently. Try **Reset right** and
+  check that Left stays unchanged. Reset Left and compare with a fresh load.
+- [ ] **Saving.** Check that **Compare** opens with Button and Pill showing
+  the same text and a turning arc of at most 16 px. Check the static mark
+  with OS reduced motion. Restore normal motion and set **Motion** to
+  **Reduced** in the inspector for Right alone. Check that Left still turns.
+- [ ] **HostRow.** In **App Preview**, choose **Ten hosts**. With Home
+  selected under dev-box, press F6 to leave the terminal. Tab to
   This computer, then use Down to reach dev-box without changing the Home
   selection. Use Left to hide cloudops-copilot and Right to restore it. Open the
   menu with Shift+F10 and press Escape to return focus to dev-box. Verify Home
@@ -71,18 +86,31 @@ a screen reader and record its version, the browser and what it announced.
 
 ### Check App Preview separately
 
-- [ ] Apply Button `--tm-radius-sm` and Dialog `--tm-radius-xl` together.
-  Open `#lab/app/ten-hosts`, leave Home selected, focus dev-box, then open
+- [ ] In the inspector, use **Apply to app preview** for Button
+  `--tm-radius-sm` and Dialog `--tm-radius-xl` in the same tab. Open
+  **App Preview**. Check that **Studio** (`#lab/app/studio`) starts with the
+  [seeded agent workspaces](../apps/desktop/e2e/fixtures/studio.ts). Select
+  **Query log** on desktop and switch between **Original** and **Preview**.
+  Check that the tab and its content survive. On a phone, open **Agents**,
+  select **NLP on gpu-lab**, then open **More → Files**. Look for
+  `metrics.json` and return to **Hosts**.
+- [ ] Choose **Ten hosts** (`#lab/app/ten-hosts`), then **Studio** to switch
+  back. Check that only the workspace reloads and **Changes (2)** survives
+  each switch. Return to **Ten hosts** for the following checks.
+- [ ] On desktop, leave Home selected, focus dev-box, then open
   Add host and type `Sample machine` in Name. Press F6 to focus Original.
   Activate Original, switch back to Preview and press F6 to return to Name.
   Repeat the round trip. Compare computed radii to the token values and check
   that the same dialog DOM node, input value, selected Home project and app
   instance survive.
-- [ ] Return to editing, change one value, then remove just the Button edit.
-  Confirm the Dialog edit remains. Clear the draft and check baseline styles.
-  Reload and open a clean app with no draft or changed preferences. Check that
-  no native client, real host or off-origin service was used. Keep preview
-  screenshots separate from the product pairs.
+- [ ] Try **Return to workspace** as an alternative to the second F6. Edit
+  the name, then use **Changes (2) → Revert Button**. Confirm the Dialog
+  edit remains. Use **Changes (1) → Reset draft** and check baseline styles.
+  Choose **Back to components**, reapply both radii and use **Reset right**
+  on Button. Check that only the Dialog radius remains. Reload the page and
+  open a clean app with no draft or changed preferences. Check that no native
+  client, real host or off-origin service was used. Keep preview screenshots
+  separate from the product pairs.
 
 ### Check the original UI and release
 

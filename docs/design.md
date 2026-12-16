@@ -23,15 +23,38 @@ actions (24-R4), respect reduced motion (24-R5) and offer a way in without hover
 boundary in [ADR 0001](adr/0001-ui-framework.md).
 
 **Run the examples.** From the repository root, run
-`pnpm --filter @tauminus/desktop dev:e2e` and open `/design-gallery.html` at
-the printed origin. The [gallery](../apps/desktop/design-gallery.html) uses
-real controls with synthetic input. Open [Design Lab](http://localhost:1420/design-gallery.html#lab)
-to search by task, name or path. The live links below use the default port
-1420. If you chose another port, use the printed origin with the same path.
+`pnpm --filter @tauminus/desktop dev:e2e` and open `/design-gallery.html#lab`
+at the printed origin. For the [bare gallery](../apps/desktop/design-gallery.html),
+open `/design-gallery.html` without the hash. Both use real controls with
+synthetic input. The live links below use port 1420. If you chose another
+port, keep the path and use the printed origin.
 The [browser harness](../apps/desktop/e2e/README.md) supplies sample data.
 A plain visit to `/` does not load that fixture.
 Use the [UI review workflow](design-review.md) to record a comparison or
 hand a proposal to another contributor.
+
+## Use the playground
+
+[Design Lab](http://localhost:1420/design-gallery.html#lab) opens **Button**
+(`#lab` or `#lab/button`) in **Preview**, with just the Right pane. The
+sidebar stays available as you switch examples. On a phone, open **Components**.
+Press `/` outside a text field to search by task, name or path. Use the arrow
+keys and Enter to open a result. Use **Filters** to narrow the results.
+For the disabled Upload example, choose **Unavailable action**
+(`#lab/button-disabled`). That scenario and **Saving** (`#lab/saving`) open
+in **Compare**. Choose **HostRow** (`#lab/host-row`) for the host menu
+exercise.
+
+Switch between **Preview** and **Compare** to see one pane or both.
+Interact with the example in its pane. Change its settings in the inspector
+on the right, or below the preview on a phone. In **Compare**, the inspector
+starts on Right. Choose **Edit left** or **Edit right** to change one side
+at a time. For runnable examples, open **Evidence** in the inspector for
+the source, callers and any linked guide or test.
+
+[Stories.tsx](../apps/desktop/src/design/lab/Stories.tsx) pairs each new
+story's catalogue key with a working example. Try changing the shell in
+**Select** or toggling **Favourite host** in **Icon button**.
 
 **Reading a guide.** Each case gives the task, declaration key, caller's
 decision, steps to repeat and limits of the evidence. Use the
@@ -94,9 +117,10 @@ gets different conditions and words in production.
   “The install is running”. **Hide** remains available.
 
 **Try it.** In [the Upload comparison](http://localhost:1420/design-gallery.html#lab/button-disabled),
-Tab from **Reset right** to **Upload**. Try Enter, Space and a click. Expect
-zero actions. Clear **Disabled** on the right and activate once. Only that
-count reaches one. Reset the right side to restore the preset.
+Tab to **Upload** in each pane. Try Enter, Space and a click. Expect zero
+actions. Choose **Edit right** above the sample, clear **Disabled** and
+activate the right Upload once. Only that count reaches one. Choose
+**Reset right** to restore the preset.
 In the gallery, Tab from **Small** to **Upload**. Inspect the
 accessibility tree for name “Upload” and description “Connect the host first”.
 The tooltip reads “Upload. Connect the host first”. Escape hides it and keeps
@@ -133,9 +157,10 @@ The mark inherits the foreground, `--tm-on-primary` on this button and
 `--tm-muted` on the pill.
 
 **Try it.** Open [Saving](http://localhost:1420/design-gallery.html#lab/saving).
-Set Motion to Reduced on just the right. Compare both labels and marks,
-then reset the right side. For the bare gallery, in Chromium DevTools
-open Rendering and use the `prefers-reduced-motion` emulation.
+Choose **Edit right** and set **Motion** to **Reduced** in the inspector.
+Compare both labels and marks, then choose **Reset right**. For the bare
+gallery, open Rendering in Chromium DevTools and use the
+`prefers-reduced-motion` emulation.
 
 1. With `no-preference` and no `data-motion` on `<html>`, both arcs turn.
 2. Change only the media preference to `reduce`. Each arc disappears and
@@ -172,7 +197,9 @@ owns the `treeitem`, its name, `aria-expanded` and roving Tab stop. Its hover,
 selection and focus styles use `--tm-hover`, `--tm-select` and `--tm-focus-border`.
 
 **Try it.** Open [HostRow](http://localhost:1420/design-gallery.html#lab/host-row)
-and choose **Open ten-hosts workspace**. Use the steps below in the tree.
+and follow the link to the [Ten hosts workspace](http://localhost:1420/design-gallery.html#lab/app/ten-hosts).
+If you opened **App Preview** from the toolbar, choose **Ten hosts** first.
+Start with **Home** selected and locate **dev-box** in the tree.
 To repeat with automation, run the [keyboard menu test](../apps/desktop/e2e/tree-menus.spec.ts#L9-L55)
 from the repository root. Append `--debug` to step past `frame(page).ready()`
 in Playwright Inspector and try the keys in the browser.
@@ -196,7 +223,7 @@ pnpm --filter @tauminus/desktop e2e e2e/tree-menus.spec.ts -g "mouse and keyboar
 At phone width, open **Hosts → More actions for dev-box**. Find **Add project…**
 in the sheet. Escape dismisses a visible tooltip first, then closes the sheet
 and returns focus to the actions button. See the
-[phone check](../apps/desktop/e2e/design-lab.spec.ts#L111-L134).
+[phone check](../apps/desktop/e2e/design-lab.spec.ts#L140-L163).
 
 **Evidence.** The menu test compares all four triggers and checks focus
 return. [Tree key handling](../apps/desktop/src/features/hosts/host-tree.ts#L480-L515)
@@ -230,20 +257,32 @@ build and the four desktop and phone captures.
 
 ## Compare changes in the workspace
 
-Start in [Button](#button-disabled). Under Appearance, choose
-`--tm-radius-sm` and apply it to App Preview. In the same tab open
-[Dialog](http://localhost:1420/design-gallery.html#lab/dialog), try
-`--tm-radius-xl` on the right and apply it too. Open **App Preview**
-from the toolbar, then **Add host**. Type a sample name. Press F6,
-switch between Original and Preview and press F6 again to resume editing.
-Check **Changes (2)** to remove one edit or **Reset draft** to clear both.
-Full-screen dialogs keep square corners.
+1. Open [Button](http://localhost:1420/design-gallery.html#lab/button).
+   In the inspector, choose `--tm-radius-sm` for **Button corner radius**
+   and select **Apply to app preview**. In the same tab, open
+   [Dialog](http://localhost:1420/design-gallery.html#lab/dialog) and apply
+   `--tm-radius-xl` for **Dialog corner radius**. Only the radius choices
+   carry over. The feature still supplies labels, actions and availability.
+2. Open **App Preview**. It starts in [Studio](http://localhost:1420/design-gallery.html#lab/app/studio)
+   with [sample agent workspaces](../apps/desktop/e2e/fixtures/studio.ts).
+   Choose **Ten hosts** for **dev-box** and **Home**, or **Studio** to
+   switch back. Switching samples reloads only the workspace. It discards
+   open forms and keeps the draft.
+3. Open **Add host** and type a sample name. On a phone, open **Hosts**
+   first. Press F6 to focus **Original**. Switch between **Original** and
+   **Preview** to compare styles in the same open dialog. Press F6
+   again or choose **Return to workspace** to resume editing. Full-screen
+   dialogs keep square corners.
+4. Open **Changes (n)**, where *n* counts the applied edits. Choose
+   **Revert Button** or **Revert Dialog** to remove one radius, or **Reset draft**
+   to clear both. Reloading the page also clears the draft.
 
-The draft stays in this tab until reload. Opening a fresh
-[App Preview](http://localhost:1420/design-gallery.html#lab/app/ten-hosts)
-starts the seeded workspace with no changes. Labels, actions and availability
-come from the feature. Both panes run the current code. Compare revisions
-separately when reviewing a change to a shared default.
+Back in the playground, **Reset right** restores the Right pane's preset.
+For Button or Dialog it also removes that component's applied radius,
+leaving the other component's change intact.
+
+Both views run the current code. Compare revisions separately when reviewing
+a change to a shared default.
 
 ## Tokens
 

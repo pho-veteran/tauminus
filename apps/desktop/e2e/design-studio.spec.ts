@@ -1,0 +1,143 @@
+// SPDX-FileCopyrightText: 2026 Tauminus contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { expect, test, type Page } from "@playwright/test";
+
+const studio = "/design-gallery.html#lab/app/studio";
+
+// The first request can trigger Vite's dependency optimization.
+test.describe.configure({ timeout: 120_000 });
+
+async function openStudio(page: Page) {
+  await page.goto(studio, { waitUntil: "domcontentloaded" });
+  const app = page.getByTitle("App Preview", { exact: true }).contentFrame();
+  await expect(app.locator(".xterm-rows:visible").first()).toContainText("Codex", {
+    timeout: 30_000,
+  });
+  return app;
+}
+
+test("Studio restores four agent terminals and keeps the selected tab across comparisons", async ({
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error("Studio needs a local server");
+  const origin = new URL(baseURL).origin;
+  const external = (url: URL) => url.origin.replace(/^ws/u, "http") !== origin;
+  const unexpected: string[] = [];
+  await page.route(external, (route) => {
+    unexpected.push(route.request().url());
+    return route.abort();
+  });
+  await page.routeWebSocket(external, (socket) => {
+    unexpected.push(socket.url());
+    return socket.close();
+  });
+
+  const app = await openStudio(page);
+  const terminals = app.locator("section[data-pane-id]:visible .xterm-rows");
+  await expect(terminals).toHaveCount(4);
+  await expect(terminals).toContainText([
+    /Codex.*rank\.ts.*base \+ 2.*Keep the title boost/u,
+    /Claude Code.*search\.test\.ts.*400.*18 passed.*Exit 0/u,
+    /OpenCode.*README\.md.*GET \/search.*Checking links/u,
+    /Gemini CLI.*p50.*p95.*p99.*75%/u,
+  ]);
+  const grid = await terminals.evaluateAll((screens) => {
+    const [tl, tr, bl, br] = screens.map((screen) => screen.getBoundingClientRect());
+    if (!tl || !tr || !bl || !br) return false;
+    return tl.right <= tr.left && bl.right <= br.left && tl.bottom <= bl.top && tr.bottom <= br.top;
+  });
+  expect(grid).toBe(true);
+
+  const hosts = app.getByRole("tree", { name: "Hosts and projects" });
+  await expect(hosts.locator('[role="treeitem"][aria-level="1"]')).toHaveCount(11);
+  await expect(hosts.getByRole("treeitem", { selected: true })).toHaveAccessibleName("Synapse");
+  await expect(app.getByRole("tablist", { name: "Terminal tabs" }).getByRole("tab")).toHaveCount(3);
+  await expect(app.locator('[data-file-path="rank.ts"]')).toBeVisible();
+  const logs = app.getByRole("tab", { name: /Query log/u });
+  await logs.click();
+  await expect(terminals).toContainText("GET /search");
+  const compare = async (name: string) => {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(page.getByRole("button", { name, exact: true, pressed: true })).toBeVisible();
+    await expect(logs).toHaveAttribute("aria-selected", "true");
+    await expect(terminals).toContainText("GET /search");
+  };
+  await compare("Original");
+  await compare("Preview");
+  await app.getByRole("tab", { name: /Search review/u }).click();
+  await expect(terminals).toHaveCount(4);
+  expect(unexpected).toEqual([]);
+});
+
+test("Studio opens each single-pane agent without a missing-pane warning", async ({ page }) => {
+  const app = await openStudio(page);
+  const warning = app.getByText("The agent's pane could not be found in the open session");
+  const screen = app.locator(".xterm-rows:visible");
+  await app.getByRole("button", { name: /^Embeddings\./u }).click();
+  await expect(screen).toContainText("Recall@10");
+  expect(await warning.count()).toBe(0);
+  await app.getByRole("button", { name: /^Build\./u }).click();
+  await expect(screen).toContainText("Bundled 136 modules");
+  expect(await warning.count()).toBe(0);
+  await app.getByRole("button", { name: /^Latency\./u }).click();
+  await expect(app.locator('section[data-focused="true"] .xterm-rows')).toContainText("Gemini CLI");
+});
+
+test("a typed Studio answer reaches Ranking once and leaves a clean shell prompt", async ({
+  page,
+}) => {
+  const app = await openStudio(page);
+  const pane = app.getByRole("region", { name: "Ranking", exact: true });
+  const input = pane.getByRole("textbox", { name: "Terminal input" });
+  const screen = pane.locator(".xterm-rows");
+  await input.pressSequentially("echo normal");
+  await input.press("Enter");
+  await expect(screen.getByText("normal", { exact: true })).toBeVisible();
+  await expect(app.getByRole("button", { name: /^Ranking\..*Needs input/u })).toBeVisible();
+  await input.press("y");
+  await input.press("Enter");
+  await expect(screen).toContainText("Answer received: Keep boost");
+  expect(
+    await pane.evaluate(() => window.tauminusSentToHost?.filter((key) => key === "y")),
+  ).toEqual(["y"]);
+  await expect(app.getByRole("button", { name: /^Ranking\..*Working/u })).toBeVisible();
+  await input.pressSequentially("echo ready");
+  await input.press("Enter");
+  await expect(screen.getByText("ready", { exact: true })).toBeVisible();
+  await expect(screen).not.toContainText("command not found");
+});
+
+test("Studio on a phone navigates between a live agent, its files and hosts", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const app = await openStudio(page);
+  const nav = app.getByRole("navigation", { name: "Workspace views" });
+  const agents = nav.getByRole("button", { name: /^Agents/u });
+  await expect(agents).toHaveAccessibleName("Agents, 1 needs input");
+  await app.getByRole("button", { name: "n Revert, answer" }).click();
+  await expect(app.locator(".xterm-rows:visible")).toContainText("Answer received: Revert");
+  expect(await nav.evaluate(() => window.tauminusSentToHost)).toEqual(["n"]);
+  await expect(agents).toHaveAccessibleName("Agents");
+  const command = app.getByRole("textbox", { name: "Command", exact: true });
+  await command.fill("echo ready");
+  await command.press("Enter");
+  await expect(
+    app.locator(".xterm-rows:visible").getByText("ready", { exact: true }),
+  ).toBeVisible();
+  await agents.click();
+  await expect(
+    app.getByRole("button", { name: /Ranking.*Synapse on dev-box.*Working/u }),
+  ).toBeVisible();
+  await expect(app.getByRole("button", { name: /pipelines on ci-runner-02/u })).toBeVisible();
+  await app.getByRole("button", { name: /NLP on gpu-lab/u }).click();
+  await expect(app.locator(".xterm-rows:visible")).toContainText("embeddings");
+  expect(
+    await app.getByText("The agent's pane could not be found in the open session").count(),
+  ).toBe(0);
+  await nav.getByRole("button", { name: "More" }).click();
+  await app.getByRole("button", { name: "Files", exact: true }).click();
+  await expect(app.locator('[data-file-path="metrics.json"]')).toBeVisible();
+  await nav.getByRole("button", { name: "Hosts" }).click();
+  await expect(app.getByRole("region", { name: "ci-runner-02" })).toBeVisible();
+});

@@ -622,7 +622,7 @@ async function showWindow(
   if (!session || !shown) throw fail("not_found", "no such tmux pane");
   log.push(`pane ${clientId} ${window}`);
   const slot = `${session.id}\u0000${window}`;
-  const before = state.transcripts.get(slot);
+  const before = state.transcripts.get(slot) ?? shown.initialOutput;
   const banner =
     before === undefined ? `window ${window}: ${shown.name}\r\n` : before.replace(/\$ $/, "");
   // The shell prints the banner, and that print is recorded: what it shows

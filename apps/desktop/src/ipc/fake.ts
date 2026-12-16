@@ -154,6 +154,7 @@ export const fakeShellMarks = {
 
 class FakeShell implements TerminalSession {
   readonly id: number;
+  answerLine?: (line: string) => boolean;
   readonly #events: SessionEvents;
   #line = "";
   /** Reading a password after `sudo`: keys do not echo. */
@@ -241,10 +242,13 @@ class FakeShell implements TerminalSession {
     return { kind: "allowed" } as const;
   }
 
+  // A phone answer goes directly to the agent, without editing the shell's input line.
+  async writeAnswer(data: string): Promise<void> {
+    (window.tauminusSentToHost ??= []).push(data);
+  }
+
   async write(data: string): Promise<void> {
-    // What the host received, for e2e tests: `window.tauminusSentToHost`.
-    window.tauminusSentToHost ??= [];
-    window.tauminusSentToHost.push(data);
+    (window.tauminusSentToHost ??= []).push(data);
     for (const char of data) {
       if (this.#ended) return;
       if (char === "\r" && this.#secret) {
@@ -263,6 +267,9 @@ class FakeShell implements TerminalSession {
           this.#print("\r\n> ");
         }
         this.#line = "";
+      } else if (char === "\r" && this.answerLine?.(this.#line)) {
+        this.#line = "";
+        this.#print(this.#prompt);
       } else if (char === "\r") {
         this.#print(this.#marked ? "\r\n\u001b]133;C\u0007" : "\r\n");
         if (this.#marked) {

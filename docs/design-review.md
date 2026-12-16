@@ -12,15 +12,20 @@ reason in each. If either use is missing, say what you could not verify.
 ## Find the owner
 
 1. Record `git rev-parse HEAD` and `git status --short`. Search the task index
-   by label or intent. Match the declaration by path and name. Open **Where
-   used** and confirm the import in the feature that supplies the state and
-   handles the action. An import alone cannot show which states you can reach.
+   by label or intent. Match the declaration by path and name. Confirm the
+   import in the feature that supplies the state and handles the action.
+   An import alone cannot show which states you can reach.
 2. For a browser check, follow [setup](../CONTRIBUTING.md#build-and-run)
    through `pnpm install`. From the repository root run
    `pnpm --filter @tauminus/desktop dev:e2e`. Open `/design-gallery.html#lab`
    on the printed local origin. Use only [sample data](../apps/desktop/e2e/README.md#scenarios)
    and local callbacks. Leave the desktop backend off.
-3. Try the existing props and compose controls in the feature first. If they
+3. The [playground](design.md#use-the-playground) opens **Button** in
+   **Preview**. Search the sidebar by task, name or path. Use **Filters**
+   to narrow the list. On a phone, open **Components** to reach search.
+   For a runnable example, open **Evidence** in the inspector and expand
+   **Where used** to find callers.
+4. Try the existing props and compose controls in the feature first. If they
    cannot express the interaction, bring the missing behaviour, supported
    imports and affected callers to review before adding a shared API.
 
@@ -31,13 +36,14 @@ contrast. The [token tests](../apps/desktop/src/app/theme-contrast.test.ts)
 check `--tm-dim` at 3:1. Record that distinction and check the rendered pair
 before claiming it meets the requirement.
 
-**If a case is missing**, use **Back to search**. Try the deliberately
+**If a case is missing**, return to the sidebar search. Try the deliberately
 unknown `#lab/sftp-next-review`. If “Next: review” finds no match, run
 `git grep -n "Next: review" -- apps/desktop/src`. Search for `SftpPage`,
-open **Inspect record** and follow [the caller](../apps/desktop/src/features/files/SftpPage.tsx) to
-`transferReason` and [its test](../apps/desktop/src/features/files/SftpPage.test.tsx).
+inspect its catalogue record and follow
+[the caller](../apps/desktop/src/features/files/SftpPage.tsx) to `transferReason`
+and [its test](../apps/desktop/src/features/files/SftpPage.test.tsx).
 With both folders ready and distinct, no transfer starting and no selection,
-expect “Select files to transfer”. In the 390 × 844 sample workspace, choose
+expect “Select files to transfer”. In **Ten hosts** at 390 × 844, choose
 **More → Transfers → New transfer → Next: destination → photos → Next: files**.
 Tab to **Next: review**. Try Enter, Space and a tap, then select `notes.txt`
 and check that Review becomes available. The desktop view uses two panes.
@@ -48,8 +54,8 @@ and ask the owner to resolve any open decision. Keep the baseline intact.
 
 ## Explain why Upload can take focus
 
-Search for “Upload” and open **Button / Explain an unavailable action**
-(`button-disabled`). Follow **Source** to
+Search for “Upload” and open **Unavailable action** (`#lab/button-disabled`).
+In the inspector, open **Evidence** and follow **Source** to
 [`design/Button.tsx#Button`](../apps/desktop/src/design/Button.tsx).
 The [design index](../apps/desktop/src/design/index.ts) exports it.
 The [SSH prompt](../apps/desktop/src/features/ssh/PromptDialog.tsx) has a
@@ -70,7 +76,7 @@ action count to stay at zero. The [gallery test](../apps/desktop/e2e/design-prim
 checks the tooltip. The bare gallery supplies no callback, so use the
 [Button test](../apps/desktop/src/design/Button.test.tsx) to verify blocked clicks.
 
-Under **Where used**, open [SftpPage](../apps/desktop/src/features/files/SftpPage.tsx).
+Under **Evidence → Where used**, open [SftpPage](../apps/desktop/src/features/files/SftpPage.tsx).
 `import { Button } from "@/design/Button.tsx"` reaches the same control.
 When `source.ready` is false, the compact flow's “Next: destination” gets
 “Connect the source to continue”. The feature owns that rule. The fixture
@@ -80,25 +86,29 @@ only. Recheck `git status --short` against the starting state.
 ## Try a longer label and compare compact spacing
 
 Open `/design-gallery.html#lab/button-disabled` at 1440 × 900 with a fine
-pointer, light system theme and normal motion. Record both widths with
-**Fit pane** selected and leave the left preset untouched.
+pointer, light system theme and normal motion. **Compare** opens with
+Right selected. Record both widths with **Fit pane** selected. Leave the
+left preset untouched. Use the inspector for settings and the previews
+for interaction.
 
-1. On the right, set Label to “Upload selected project files”. Keep Secondary,
-   Md, Disabled on, Busy off, the original reason and System motion. Try
-   Default then Compact in Light, then repeat in Dark. Move focus to **Reset right**
-   without activating it. Tab once to reach the button each time.
-   Check label fit, focus, description and the count
-   after Enter, Space and a click.
-2. Uncheck Disabled on the right and press Enter on the button once. Expect
-   counts of 0 left and 1 right. Choose **Reset right** without reloading.
-   Compare both labels, reasons, settings and zero counts with the preset.
-3. Under Appearance, choose Button `--tm-radius-sm`. Check the right button
-   and choose **Apply to app preview**. Open **Dialog** (`#lab/dialog`),
-   choose `--tm-radius-xl`, then **Open dialog** on the right. Inspect it,
-   press Escape and apply the second choice. Stay in this tab. A link
-   reopens a preset and reloading clears the draft.
-4. Open **App Preview** (`#lab/app/ten-hosts`) with **Changes (2)**. Check
-   Home is selected. Open [Add host](../apps/desktop/src/features/hosts/AddHostDialog.tsx)
+1. Choose **Edit right** and set **Label** to “Upload selected project files”.
+   Keep Secondary, Md, Disabled on, Busy off, the original reason and System
+   motion. Try Default then Compact in Light, then repeat in Dark. Tab to
+   the right button each time. Check label fit, focus, description and the
+   count after Enter, Space and a click.
+2. Clear **Disabled** in the inspector and press Enter on the right button
+   once. Expect counts of 0 left and 1 right. Choose **Reset right** without
+   reloading. Compare both labels, reasons, settings and zero counts with
+   the preset.
+3. Open **Button** (`#lab/button`) in the sidebar. Set **Button corner radius**
+   to `--tm-radius-sm`. Check the right button and choose **Apply to app preview**.
+   In the same tab, open **Dialog** (`#lab/dialog`). Set **Dialog corner radius**
+   to `--tm-radius-xl`, then choose **Open dialog** in the preview. Inspect
+   it, press Escape and apply the second choice. Reloading the page clears the draft.
+4. Open **App Preview** (`#lab/app/studio`). Check that **Studio** shows
+   the seeded agent workspace. Choose **Ten hosts** (`#lab/app/ten-hosts`).
+   Only the workspace reloads. Check **Changes (2)** and the **Home**
+   selection under **This computer**. Open [Add host](../apps/desktop/src/features/hosts/AddHostDialog.tsx)
    and move from Quick connect to Name. Type “Review box” there.
    Press F6 to reach the toolbar. Check the outline on Original. Switch
    Original → Preview twice with the dialog open. Check computed radii
@@ -106,7 +116,10 @@ pointer, light system theme and normal motion. Record both widths with
    **Return to workspace** should refocus Name. Check the same input, value,
    sidebar selection and the form's own labels and availability. Do not submit.
 5. Press F6, open **Changes (2)** and choose **Revert Button**. Check the
-   remaining Dialog choice. Choose **Reset draft**, then **Back to components**.
+   remaining Dialog choice. In the same panel, now **Changes (1)**, choose
+   **Reset draft**.
+   Use **Studio** to return to the agent sample or **Back to components**
+   to resume editing components.
 
 | Desktop view | Cancel | Dialog |
 |---|---|---|
@@ -122,10 +135,11 @@ same code, compare separate revisions before proposing a new default.
 
 ## Propose a change to Add project on a host
 
-Follow `#lab/host-row` into App Preview. The gallery's dev-box is only a
-menu sample. On desktop, press F6 to leave the terminal, then Tab to
-**This computer** in Hosts and projects. Move down to dev-box, press Shift+F10,
-find “Add project…” and press Escape. Check focus returns to dev-box.
+Open **HostRow** (`#lab/host-row`) and follow its link to **Ten hosts**.
+The gallery's dev-box is only a menu sample. On desktop, press F6 to leave
+the terminal, then Tab to **This computer** in Hosts and projects. Move down
+to dev-box, press Shift+F10, find “Add project…” and press Escape. Check
+focus returns to dev-box.
 At phone width, open Hosts and choose **More actions for dev-box**.
 Find “Add project…” in the sheet. If the Close tooltip is showing, press
 Escape to dismiss it first. Escape in the sheet returns to the actions button.
@@ -161,8 +175,9 @@ or checks **unverified** with the reason and next check. Record failures.
 Revision and task | requested stopping point
 Declaration key and supported import (or private parent) | owner and affected callers
 Fixture link and production caller link | label, condition and reason in each
-Guide and case URL | sample data and starting state
-Browser and viewport | pane widths, themes, density, motion and token choices
+Guide and case URL | workspace sample and starting state
+Browser and viewport | Preview or Compare, side edited and pane widths
+Theme, density, motion and token choices
 Ordered steps including reset | expected behaviour | actual observations
 Source and test links | commands and results | limits and remaining unknowns
 Recommendation | decision needed and rollback
