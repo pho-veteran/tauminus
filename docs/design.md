@@ -25,8 +25,10 @@ boundary in [ADR 0001](adr/0001-ui-framework.md).
 **Run the examples.** From the repository root, run
 `pnpm --filter @tauminus/desktop dev:e2e` and open `/design-gallery.html` at
 the printed origin. The [gallery](../apps/desktop/design-gallery.html) uses
-real controls with synthetic input. For the full workspace, follow the
-[host row walkthrough](#host-row) to seed the [browser harness](../apps/desktop/e2e/README.md).
+real controls with synthetic input. Open [Design Lab](http://localhost:1420/design-gallery.html#lab)
+to search by task, name or path. The live links below use the default port
+1420. If you chose another port, use the printed origin with the same path.
+The [browser harness](../apps/desktop/e2e/README.md) supplies sample data.
 A plain visit to `/` does not load that fixture.
 
 **Reading a guide.** Each case gives the task, declaration key, caller's
@@ -85,7 +87,11 @@ gets different conditions and words in production.
   While running, the same label has both `busy` and `disabled`, with
   “The install is running”. **Hide** remains available.
 
-**Try it.** In the gallery, Tab from **Small** to **Upload**. Inspect the
+**Try it.** In [the Upload comparison](http://localhost:1420/design-gallery.html#lab/button-disabled),
+Tab from **Reset right** to **Upload**. Try Enter, Space and a click. Expect
+zero actions. Clear **Disabled** on the right and activate once. Only that
+count reaches one. Reset the right side to restore the preset.
+In the gallery, Tab from **Small** to **Upload**. Inspect the
 accessibility tree for name “Upload” and description “Connect the host first”.
 The tooltip reads “Upload. Connect the host first”. Escape hides it and keeps
 focus. Enter, Space and click cannot activate Upload.
@@ -118,7 +124,9 @@ the tone when work ends to restore the icon. The caller supplies any new text.
 The mark inherits the foreground, `--tm-on-primary` on this button and
 `--tm-muted` on the pill.
 
-**Try it.** Check both controls on the same gallery page. In Chromium DevTools
+**Try it.** Open [Saving](http://localhost:1420/design-gallery.html#lab/saving).
+Set Motion to Reduced on just the right. Compare both labels and marks,
+then reset the right side. For the bare gallery, in Chromium DevTools
 open Rendering and use the `prefers-reduced-motion` emulation.
 
 1. With `no-preference` and no `data-motion` on `<html>`, both arcs turn.
@@ -155,7 +163,9 @@ defined, the menu and Add project action disappear.
 owns the `treeitem`, its name, `aria-expanded` and roving Tab stop. Its hover,
 selection and focus styles use `--tm-hover`, `--tm-select` and `--tm-focus-border`.
 
-**Try it.** Run the [keyboard menu test](../apps/desktop/e2e/tree-menus.spec.ts#L9-L55)
+**Try it.** Open [HostRow](http://localhost:1420/design-gallery.html#lab/host-row)
+and choose **Open ten-hosts workspace**. Use the steps below in the tree.
+To repeat with automation, run the [keyboard menu test](../apps/desktop/e2e/tree-menus.spec.ts#L9-L55)
 from the repository root. Append `--debug` to step past `frame(page).ready()`
 in Playwright Inspector and try the keys in the browser.
 
@@ -200,10 +210,24 @@ pnpm --filter @tauminus/desktop e2e e2e/design-primitives.spec.ts e2e/tree-menus
 The catalogue check validates keys, case IDs, guide anchors and local links.
 To check against a separate inventory at the same revision, pass the path to
 `inventory.json` as the script's argument.
-Run the browser checks separately to confirm interactions. Lab routes
-`#lab/button-disabled`, `#lab/saving`, `#lab/host-row` and the full App Preview
-`#lab/app/ten-hosts` are reserved for DS-03. Use the gallery and seeded test
-above until those routes are available.
+Run the browser checks separately to confirm interactions.
+
+## Compare changes in the workspace
+
+Start in [Button](#button-disabled). Under Appearance, choose
+`--tm-radius-sm` and apply it to App Preview. In the same tab open
+[Dialog](http://localhost:1420/design-gallery.html#lab/dialog), try
+`--tm-radius-xl` on the right and apply it too. Open **App Preview**
+from the toolbar, then **Add host**. Type a sample name. Press F6,
+switch between Original and Preview and press F6 again to resume editing.
+Check **Changes (2)** to remove one edit or **Reset draft** to clear both.
+Full-screen dialogs keep square corners.
+
+The draft stays in this tab until reload. Opening a fresh
+[App Preview](http://localhost:1420/design-gallery.html#lab/app/ten-hosts)
+starts the seeded workspace with no changes. Labels, actions and availability
+come from the feature. Both panes run the current code. Compare revisions
+separately when reviewing a change to a shared default.
 
 ## Tokens
 
