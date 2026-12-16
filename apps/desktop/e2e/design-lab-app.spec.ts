@@ -5,8 +5,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { TEN_HOSTS } from "./fixtures/index.ts";
 import { frame } from "./pages/index.ts";
 
-const editor = "/design-gallery.html#lab/button-disabled";
-const preview = "/design-gallery.html#lab/app/ten-hosts";
+const editor = "/design-gallery.html#lab/button";
+const studio = "/design-gallery.html#lab/app/studio";
+const tenHosts = "/design-gallery.html#lab/app/ten-hosts";
 
 // The first navigation also waits for Vite to optimise the workspace dependencies.
 test.describe.configure({ timeout: 120_000 });
@@ -23,13 +24,23 @@ async function apply(page: Page, component: "Button" | "Dialog", token: string) 
   await page.getByRole("button", { name: "Apply to app preview" }).click();
 }
 
-async function draft(page: Page) {
+async function openTenHosts(page: Page) {
+  await page.getByRole("link", { name: "App Preview", exact: true }).click();
+  await expect(page).toHaveURL(studio);
+  await expect(page.getByText("Sample data", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Ten hosts", exact: true }).click();
+  await expect(page).toHaveURL(tenHosts);
+}
+
+async function draft(page: Page, layout: "desktop" | "phone" = "desktop") {
   await page.goto(editor);
   await apply(page, "Button", "--tm-radius-sm");
+  if (layout === "phone") {
+    await page.getByRole("button", { name: "Components", exact: true }).click();
+  }
   await page.getByRole("link", { name: "Dialog", exact: true }).click();
   await apply(page, "Dialog", "--tm-radius-xl");
-  await page.getByRole("link", { name: "App Preview", exact: true }).click();
-  await expect(page).toHaveURL(preview);
+  await openTenHosts(page);
   await expect(page.getByRole("button", { name: "Changes (2)" })).toBeVisible();
 }
 
@@ -144,24 +155,34 @@ test("replace, remove and clear individual appearance choices without changing p
   page,
 }) => {
   await draft(page);
+  await page.getByRole("button", { name: "Studio", exact: true }).click();
+  await expect(page).toHaveURL(studio);
+  await expect(workspace(page).getByRole("tab", { name: /Search review/u })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByRole("button", { name: "Changes (2)" })).toBeVisible();
   await page.getByRole("link", { name: "Back to components" }).click();
   await expect(page).toHaveURL("/design-gallery.html#lab/dialog");
   await page.getByRole("link", { name: "Button", exact: true }).click();
+  await expect(page).toHaveURL(editor);
   await apply(page, "Button", "--tm-radius-xs");
-  await page.getByRole("link", { name: "App Preview", exact: true }).click();
+  await openTenHosts(page);
   const app = workspace(page);
   await app.getByRole("button", { name: "Add host", exact: true }).click();
   const dialog = app.getByRole("dialog", { name: "Add host" });
   await radii(dialog, "--tm-radius-xs", "--tm-radius-xl");
   const frameHeight = await app.locator("html").evaluate(() => window.innerHeight);
+  const reset = page.getByRole("button", { name: "Reset draft" });
+  await expect(reset).toBeHidden();
   await page.getByRole("button", { name: "Changes (2)" }).click();
   await expect(page.getByRole("button", { name: "Revert Button" })).toBeVisible();
+  await expect(reset).toBeVisible();
   expect(await app.locator("html").evaluate(() => window.innerHeight)).toBe(frameHeight);
   await radii(dialog, "--tm-radius-xs", "--tm-radius-xl");
   await page.getByRole("button", { name: "Revert Button" }).click();
-  await expect(page.getByRole("button", { name: "Changes (1)" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Changes (1)", expanded: true })).toBeVisible();
   await radii(dialog, "--tm-radius", "--tm-radius-xl");
-  await page.getByRole("button", { name: "Reset draft" }).click();
+  await reset.click();
   await expect(page.getByRole("button", { name: "Changes (0)" })).toBeVisible();
   await radii(dialog, "--tm-radius", "--tm-radius-lg");
   await expect(page.getByText("Sample data", { exact: true })).toBeVisible();
@@ -174,10 +195,12 @@ test("a reload and a normal workspace launch cannot inherit the Lab draft", asyn
   await draft(page);
   await expect(workspace(page).getByRole("treeitem", { name: "dev-box" })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("button", { name: "Changes (0)" })).toBeVisible();
-  await expect(
-    page.getByText("Choose a radius in Button or Dialog to start a draft."),
-  ).toBeVisible();
+  const changes = page.getByRole("button", { name: "Changes (0)" });
+  const hint = page.getByText("Choose a radius in Button or Dialog to start a draft.");
+  await expect(changes).toBeVisible();
+  await expect(hint).toBeHidden();
+  await changes.click();
+  await expect(hint).toBeVisible();
   await draft(page);
   await page.addInitScript((seed) => {
     window.tauminusSeed = seed;
@@ -196,7 +219,7 @@ test("a failed workspace seed offers recovery without starting a real client", a
     if (new URL(request.url()).pathname === "/src/main.tsx") entries.push(request.url());
   });
   await page.route("**/e2e/fixtures/data.ts*", (route) => route.abort(), { times: 1 });
-  await page.goto(preview);
+  await page.goto(tenHosts);
   const app = workspace(page);
   await expect(app.getByRole("alert")).toContainText("Could not load the sample workspace");
   expect(entries).toHaveLength(0);
@@ -205,20 +228,42 @@ test("a failed workspace seed offers recovery without starting a real client", a
   expect(entries).toHaveLength(1);
 });
 
-test("phone dialogs retain their full-viewport corners in both modes", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await draft(page);
+async function phoneDialog(page: Page, height: number) {
+  await page.setViewportSize({ width: 390, height });
+  await draft(page, "phone");
   const app = workspace(page);
   await app
     .getByRole("navigation", { name: "Workspace views" })
     .getByRole("button", { name: "Hosts" })
     .click();
   await app.getByRole("banner").getByRole("button", { name: "Add host" }).click();
-  const dialog = app.getByRole("dialog", { name: "Add host" });
+  return app.getByRole("dialog", { name: "Add host" });
+}
+
+test("phone dialogs retain their full-viewport corners in both modes", async ({ page }) => {
+  const dialog = await phoneDialog(page, 844);
   await expect(dialog).toHaveCSS("border-radius", "0px");
   await page.getByRole("button", { name: "Original", exact: true }).click();
   await expect(dialog).toHaveCSS("border-radius", "0px");
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(dialog).toHaveCSS("border-radius", "0px");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("F6 closes Changes and restores the edited field on a short phone", async ({ page }) => {
+  const dialog = await phoneDialog(page, 420);
+  const name = dialog.getByRole("textbox", { name: "Name", exact: true });
+  await name.fill("Sample machine");
+  await name.press("F6");
+  await expect(page.getByRole("button", { name: "Original", exact: true })).toBeFocused();
+  const changes = page.getByRole("button", { name: "Changes (2)" });
+  const revert = page.getByRole("button", { name: "Revert Button" });
+  await changes.click();
+  await expect(changes).toHaveAttribute("aria-expanded", "true");
+  await expect(revert).toBeVisible();
+  await page.keyboard.press("F6");
+  await expect(changes).toHaveAttribute("aria-expanded", "false");
+  await expect(revert).toBeHidden();
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("Sample machine");
 });

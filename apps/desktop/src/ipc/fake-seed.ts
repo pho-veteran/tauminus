@@ -21,6 +21,8 @@ export interface FakeWindow {
   panes: number;
   /** The pane the window shows, when another client replaced the first one. */
   pane?: number;
+  /** Terminal output already on screen when this window first attaches. */
+  initialOutput?: string;
   startDir?: string | null;
   currentDir?: string | null;
 }

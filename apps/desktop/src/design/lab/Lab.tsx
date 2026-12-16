@@ -5,23 +5,19 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
-import { Button, TooltipLayer } from "../index.ts";
-import { ArrowLeft, PaneLayout } from "../icons.tsx";
-import { Catalogue, Evidence, useCatalogue } from "./Catalogue.tsx";
+import { applyTheme } from "@/app/theme.ts";
+import { Button, IconButton, TooltipLayer } from "../index.ts";
+import { FileCode, Layers, PanelLeft, PaneLayout } from "../icons.tsx";
+import { Catalogue, Evidence, hostStory, useCatalogue } from "./Catalogue.tsx";
 import type { Draft } from "./draft.ts";
 import { Editor } from "./Editor.tsx";
-import { Example, examples } from "./Example.tsx";
+import { defaults, Example, examples, type Settings } from "./Example.tsx";
 import { mountWorkspace, Workspace } from "./workspace.tsx";
 import "./lab.css";
 import "./preview.css";
 
-const appRoute = "#lab/app/ten-hosts";
-const titles = {
-  "button-disabled": "Button / Unavailable",
-  saving: "Spinner / Saving",
-  dialog: "Dialog / Corner radius",
-  "host-row": "HostRow / Host actions",
-};
+const appRoute = "#lab/app/studio";
+const tenHosts = "#lab/app/ten-hosts";
 
 function Changes({ draft, update }: { draft: Draft; update: (next: Draft) => void }) {
   const [expanded, setExpanded] = useState(false);
@@ -44,7 +40,13 @@ function Changes({ draft, update }: { draft: Draft; update: (next: Draft) => voi
           if (event.key === "F6") setExpanded(false);
         }}
       >
-        <Button ref={changes} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <Button
+          icon={<Layers />}
+          variant="ghost"
+          ref={changes}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
           Changes ({count})
         </Button>
         {expanded && (
@@ -69,19 +71,19 @@ function Changes({ draft, update }: { draft: Draft; update: (next: Draft) => voi
                   </div>
                 ),
             )}
-            {!count && <p>Choose a radius in the editor and apply it here.</p>}
-            <p>Reloading clears the draft. Behaviour and layout changes are unavailable.</p>
+            {!count && <p>Choose a radius in Button or Dialog to start a draft.</p>}
+            <p>Only corner radii carry over. Reloading clears the draft.</p>
+            <Button
+              variant="ghost"
+              disabled={!count}
+              reason="The draft is empty"
+              onClick={() => update({})}
+            >
+              Reset draft
+            </Button>
           </section>
         )}
       </div>
-      <Button
-        variant="ghost"
-        disabled={!count}
-        reason="The draft is empty"
-        onClick={() => update({})}
-      >
-        Reset draft
-      </Button>
     </>
   );
 }
@@ -89,92 +91,116 @@ function Changes({ draft, update }: { draft: Draft; update: (next: Draft) => voi
 function Lab() {
   const [route, setRoute] = useState(location.hash);
   const [draft, setDraft] = useState<Draft>({});
-  const [back, setBack] = useState("#lab");
+  const [back, setBack] = useState("");
+  const [open, setOpen] = useState(false);
   const catalogue = useCatalogue();
-  const heading = useRef<HTMLHeadingElement>(null);
-  const example = examples.find((id) => route === "#lab/" + id);
-  const selected = route === "#lab/host-row" ? "host-row" : example;
+  const app = route === appRoute || route === tenHosts;
+  const page = app ? back : route;
+  const selected = examples.find(
+    ({ id }) => page === "#lab/" + id || (page === "#lab" && id === "button"),
+  );
+  const record = page.startsWith("#lab/record/")
+    ? catalogue?.records.find((row) => page === "#lab/record/" + encodeURIComponent(row.key))
+    : undefined;
+  const host = page === "#lab/host-row";
+  const title = selected?.title ?? (host ? "HostRow / Host actions" : record?.name);
+  const shell = useRef<HTMLElement>(null);
+
   useEffect(() => {
-    const navigate = () => {
-      if (location.hash === "#lab" || location.hash.startsWith("#lab/")) setRoute(location.hash);
-      else location.reload();
-    };
+    function navigate() {
+      if (location.hash === "#lab" || location.hash.startsWith("#lab/")) {
+        setRoute(location.hash);
+      } else location.reload();
+    }
+    function find(event: KeyboardEvent) {
+      if (
+        event.key !== "/" ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        shell.current?.hidden ||
+        document.querySelector('[aria-modal="true"],[role="listbox"]') ||
+        (event.target instanceof HTMLElement &&
+          event.target.closest("input,textarea,[contenteditable]"))
+      )
+        return;
+      event.preventDefault();
+      if (wide.matches)
+        shell.current?.querySelector<HTMLInputElement>("input[type=search]")?.select();
+      else setOpen(true);
+    }
+    const wide = matchMedia("(min-width: 1120px)");
+    const close = () => setOpen(false);
+    window.addEventListener("keydown", find);
     window.addEventListener("hashchange", navigate);
-    return () => window.removeEventListener("hashchange", navigate);
+    wide.addEventListener("change", close);
+    return () => {
+      window.removeEventListener("keydown", find);
+      window.removeEventListener("hashchange", navigate);
+      wide.removeEventListener("change", close);
+    };
   }, []);
   useLayoutEffect(() => {
-    if (route !== "#lab") heading.current?.focus();
-    document.title =
-      route === appRoute
-        ? "App Preview"
-        : selected
-          ? titles[selected] + " | Design Lab"
-          : "Design Lab";
-  }, [route, selected]);
+    document.title = app ? "App Preview" : (title ?? "Components") + " | Design Lab";
+    if (!app) {
+      if (page === "#lab" && matchMedia("(min-width: 1120px)").matches)
+        shell.current?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
+      else shell.current?.querySelector("h1")?.focus();
+    }
+  }, [app, page, title]);
 
   const changes = <Changes key={route} draft={draft} update={setDraft} />;
-  if (route === appRoute)
-    return (
-      <>
-        <TooltipLayer />
-        <Workspace back={back} draft={draft}>
+  return (
+    <>
+      <TooltipLayer />
+      {app && (
+        <Workspace studio={route === appRoute} draft={draft} back={back || "#lab"}>
           {changes}
         </Workspace>
-      </>
-    );
-  return (
-    <main className="lab-shell">
-      <TooltipLayer />
-      <header className="lab-bar">
-        <a className="lab-brand" href="#lab">
-          Design Lab
-        </a>
-        {selected && (
-          <a href="#lab">
-            <ArrowLeft />
-            Search components
+      )}
+      <main className="lab-shell" ref={shell} hidden={app}>
+        <header className="lab-bar">
+          <IconButton
+            className="lab-menu"
+            label="Components"
+            icon={<PanelLeft />}
+            aria-expanded={open}
+            onClick={() => setOpen(true)}
+          />
+          <a className="lab-brand" href="#lab">
+            <img alt="" src="/brand/tauminus-mark.svg" />
+            Design Lab
           </a>
-        )}
-        <a
-          href="#lab/button-disabled"
-          aria-current={selected === "button-disabled" ? "page" : undefined}
-        >
-          Button
-        </a>
-        <a href="#lab/saving" aria-current={selected === "saving" ? "page" : undefined}>
-          Saving
-        </a>
-        <a href="#lab/dialog" aria-current={selected === "dialog" ? "page" : undefined}>
-          Dialog
-        </a>
-        <a href="#lab/host-row" aria-current={selected === "host-row" ? "page" : undefined}>
-          HostRow
-        </a>
-        {changes}
-        <a
-          className="lab-launch"
-          href={appRoute}
-          onClick={() => setBack(selected ? route : "#lab")}
-        >
-          <PaneLayout />
-          App Preview
-        </a>
-      </header>
-      <div className="lab-body" key={route}>
-        {route === "#lab" ? (
-          <Catalogue catalogue={catalogue} />
-        ) : selected ? (
-          <>
-            <div className="lab-row">
-              <h1 tabIndex={-1} ref={heading}>
-                {titles[selected]}
-              </h1>
-              <Evidence catalogue={catalogue} id={selected} />
-            </div>
-            {example ? (
-              <Editor key={example} id={example} draft={draft} apply={setDraft} />
-            ) : (
-              <section className="lab-message">
+          <div className="lab-crumb">
+            <FileCode />
+            <code>{(selected?.key ?? (host ? hostStory.key : record?.key))?.split("#")[0]}</code>
+          </div>
+          {!app && changes}
+          <a className="lab-launch" href={appRoute} onClick={() => setBack(route)}>
+            <PaneLayout /> App Preview
+          </a>
+        </header>
+        <Catalogue catalogue={catalogue} route={page} open={open} onClose={() => setOpen(false)} />
+        {app && !back ? null : selected ? (
+          <Editor
+            key={selected.id}
+            example={selected}
+            draft={draft}
+            apply={setDraft}
+            evidence={<Evidence catalogue={catalogue} id={selected.key} />}
+          />
+        ) : (
+          <div key={page} className="lab-message">
+            <h1 tabIndex={-1}>
+              {title ??
+                (page.startsWith("#lab/record/") && catalogue === undefined
+                  ? "Loading…"
+                  : "Unknown case")}
+            </h1>
+            {host ? (
+              <>
                 <h2>Find dev-box in the sample workspace</h2>
                 <p>
                   On desktop, press F6 to leave the terminal. Tab to This computer in Hosts and
@@ -187,23 +213,35 @@ function Lab() {
                   Escape dismisses it first.
                 </p>
                 <p>HostRow is private to HostTree. The gallery menu is a separate example.</p>
-                <a href={appRoute} onClick={() => setBack(route)}>
+                <a href={tenHosts} onClick={() => setBack(route)}>
                   Open ten-hosts workspace
                 </a>
-              </section>
+                <Evidence catalogue={catalogue} id={hostStory.key} />
+              </>
+            ) : record ? (
+              <>
+                <p>
+                  Open the source and check the caller or parent before changing this component.
+                </p>
+                <Evidence catalogue={catalogue} id={record.key} />
+              </>
+            ) : page.startsWith("#lab/record/") && catalogue === undefined ? null : (
+              <>
+                <p role="alert">This example is unavailable. It may have moved or been removed.</p>
+                <a
+                  href="#lab"
+                  onClick={() => {
+                    if (matchMedia("(max-width: 1119px)").matches) setOpen(true);
+                  }}
+                >
+                  Back to search
+                </a>
+              </>
             )}
-          </>
-        ) : (
-          <section className="lab-message">
-            <h1 tabIndex={-1} ref={heading}>
-              Unknown case
-            </h1>
-            <p role="alert">This example is unavailable. It may have moved or been removed.</p>
-            <a href="#lab">Back to search</a>
-          </section>
+          </div>
         )}
-      </div>
-    </main>
+      </main>
+    </>
   );
 }
 
@@ -212,17 +250,29 @@ export function mountLab(root: HTMLElement) {
   if (hash.startsWith("#preview/")) {
     window.addEventListener("hashchange", () => location.reload());
   }
-  if (hash === "#preview/ten-hosts") {
+  if (hash === "#preview/ten-hosts" || hash === "#preview/studio") {
     void mountWorkspace(root);
     return;
   }
-  const example = examples.find((id) => hash === "#preview/" + id);
+  const example = examples.find(({ id }) => hash === "#preview/" + id);
   const view = createRoot(root);
   if (example) {
     // Replace the old control before a fast Tab can focus it and lose focus on unmount.
     let version = 0;
-    const render = () => view.render(<Example key={version++} id={example} />);
-    window.addEventListener("lab-reset", () => flushSync(render));
+    const render = () => {
+      const owner: (Element & { settings?: Settings }) | null = window.frameElement;
+      const settings = owner?.settings ?? defaults(example.id);
+      const html = document.documentElement;
+      applyTheme(html, settings.theme);
+      html.dataset["motion"] = settings.motion;
+      html.dataset["density"] = settings.density;
+      view.render(<Example key={version} id={example.id} settings={settings} />);
+    };
+    window.addEventListener("lab-update", render);
+    window.addEventListener("lab-reset", () => {
+      version++;
+      flushSync(render);
+    });
     render();
   } else if (window !== window.top || hash.startsWith("#preview/"))
     view.render(

@@ -5,6 +5,8 @@ import { expect, test, type FrameLocator, type Locator, type Page } from "@playw
 import inventory from "../design-catalogue/inventory.json" with { type: "json" };
 
 const lab = "/design-gallery.html#lab";
+const components = (page: Page) => page.getByRole("navigation", { name: "Components" });
+const inspector = (page: Page) => page.getByRole("complementary", { name: "Inspector" });
 const pane = (page: Page, side: "Left" | "Right") =>
   page.frameLocator(`iframe[title="${side} preview"]`);
 const upload = (frame: FrameLocator) => frame.getByRole("button", { name: "Upload" });
@@ -29,63 +31,90 @@ async function expectReferences(scope: Page | Locator, id: keyof typeof tests) {
   );
 }
 
-async function choose(frame: FrameLocator | Page, field: string, option: string) {
-  await frame.getByLabel(field, { exact: true }).click();
-  await frame.getByRole("option", { name: option, exact: true }).click();
+async function choose(scope: Locator, field: string, option: string) {
+  await scope.getByLabel(field, { exact: true }).click();
+  await scope.page().getByRole("option", { name: option, exact: true }).click();
 }
 
-test("search separates declarations, narrows paths and clears empty filters", async ({ page }) => {
+test("sidebar search separates declarations, clears filters and keeps the query across selections", async ({
+  page,
+}) => {
   await page.goto(lab);
-  const search = page.getByRole("searchbox", { name: "Search components" });
-  const results = page.getByRole("list", { name: "Results" });
-  const row = (id: string) => results.getByRole("listitem").filter({ hasText: "Lab / " + id });
-  await expectReferences(row("saving"), "saving");
-  await expectReferences(row("host-row"), "host-row");
+  const nav = components(page);
+  const search = nav.getByRole("searchbox", { name: "Search components" });
+  const results = nav.getByRole("list", { name: "Results" });
+  const shared = results.getByRole("link", {
+    name: "Button Playground design/Button.tsx",
+    exact: true,
+  });
+  const local = results.getByRole("link", { name: "Button Private features/ssh/PromptDialog.tsx" });
+  await nav.getByRole("button", { name: `All components (${inventory.records.length})` }).click();
+  await expect(results.getByRole("link", { name: /^Spinner Playground /u })).toHaveAttribute(
+    "href",
+    "#lab/saving",
+  );
+  await expect(results.getByRole("link", { name: /^HostRow Playground /u })).toHaveAttribute(
+    "href",
+    "#lab/host-row",
+  );
   await search.fill("Button");
   await expect(search).toBeFocused();
-  await expect(results.getByRole("link", { name: /^Button \//u })).toBeVisible();
-  const local = results
-    .getByRole("listitem")
-    .filter({ hasText: "PromptDialog.tsx" })
-    .filter({ has: page.getByText("Button", { exact: true }) });
-  await expect(local).toContainText("Private");
-  await local.getByText("Inspect record").click();
-  await expect(local.getByRole("link", { name: "Source" })).toHaveAttribute(
+  await expect(shared).toHaveAttribute("href", "#lab/button-disabled");
+  await local.click();
+  await expect(page).toHaveURL(
+    lab + "/record/" + encodeURIComponent("features/ssh/PromptDialog.tsx#Button"),
+  );
+  await expect(local).toHaveAttribute("aria-current", "page");
+  await expect(search).toHaveValue("Button");
+  await expect(page.getByRole("link", { name: "Source", exact: true })).toHaveAttribute(
     "href",
     /PromptDialog.tsx#L\d+$/u,
   );
-  await expect(local.getByText(/check the caller/u)).toBeVisible();
+  await expect(page.getByText(/check the caller/u)).toBeVisible();
   await search.fill("features/ssh/PromptDialog.tsx");
   await expect(local).toBeVisible();
   await expect(results.getByText("design/Button.tsx")).toHaveCount(0);
-  await choose(page, "Access", "Private");
+  await nav.getByRole("button", { name: "Filters", exact: true }).click();
+  await choose(nav, "Access", "Private");
+  await search.fill("Button");
+  await expect(local).toBeVisible();
+  await expect(shared).toHaveCount(0);
   await search.fill("does not exist anywhere");
   await expect(page.getByText("No matching components")).toBeVisible();
-  await page.getByRole("button", { name: "Clear filters" }).click();
+  await nav.getByRole("button", { name: "Clear filters" }).click();
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("");
   await search.fill("Upload");
-  await expectReferences(row("button-disabled"), "button-disabled");
-  await results.getByRole("link", { name: /^Button \//u }).click();
-  await expect(page).toHaveURL(/#lab\/button-disabled$/u);
-  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  await expectReferences(page, "button-disabled");
+  await shared.click();
+  await expect(page).toHaveURL(lab + "/button-disabled");
+  await expect(page.getByRole("heading", { level: 1, name: "Unavailable action" })).toBeFocused();
+  await expect(shared).toHaveAttribute("aria-current", "page");
+  await expect(search).toHaveValue("Upload");
+  const panel = inspector(page);
+  await panel.getByRole("button", { name: "Evidence" }).click();
+  await expectReferences(panel, "button-disabled");
   const source = fork + inventory.revision + "/apps/desktop/src/";
-  await expect(page.getByRole("link", { name: "Source" })).toHaveAttribute(
+  await expect(panel.getByRole("link", { name: "Source" })).toHaveAttribute(
     "href",
     source + "design/Button.tsx#L63",
   );
-  await page.getByText(/^Where used/u).click();
-  await expect(page.getByRole("link", { name: "apps/desktop/src/app/Frame.tsx" })).toHaveAttribute(
+  await panel.getByText(/^Where used/u).click();
+  await expect(panel.getByRole("link", { name: "apps/desktop/src/app/Frame.tsx" })).toHaveAttribute(
     "href",
     source + "app/Frame.tsx",
   );
+  await page.goBack();
+  await expect(page.getByText(/check the caller/u)).toBeVisible();
+  await expect(search).toHaveValue("Upload");
+  await page.goForward();
+  await expect(shared).toHaveAttribute("aria-current", "page");
+  await expect(search).toHaveValue("Upload");
 });
 
 test("HostRow opens the real tree and history restores clean cases", async ({ page }) => {
   await page.goto(lab + "/button-disabled");
-  await pane(page, "Right").getByLabel("Label", { exact: true }).fill("Only in this example");
-  await page.getByRole("link", { name: "HostRow" }).click();
+  await inspector(page).getByLabel("Label", { exact: true }).fill("Only in this example");
+  await components(page).getByRole("link", { name: "HostRow" }).click();
   await expectReferences(page, "host-row");
   await page.getByRole("link", { name: "Open ten-hosts workspace" }).press("Enter");
   const app = page.getByTitle("App Preview").contentFrame();
@@ -101,7 +130,7 @@ test("HostRow opens the real tree and history restores clean cases", async ({ pa
   await expect(upload(pane(page, "Right"))).toBeDisabled();
   await page.goForward();
   await expect(page.getByRole("heading", { name: "HostRow / Host actions" })).toBeFocused();
-  await page.getByRole("link", { name: "Button", exact: true }).click();
+  await components(page).getByRole("link", { name: "Unavailable action" }).click();
   await expect(page).toHaveURL(lab + "/button-disabled");
   await page.reload();
   await expect(upload(pane(page, "Right"))).toBeDisabled();
@@ -136,15 +165,28 @@ test("the phone HostRow route uses the host card and returns focus to its action
 test("phone keyboard users can clear filters, leave both panes and reset", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(lab);
-  const search = page.getByRole("searchbox");
-  await search.fill("absent task");
-  await page.getByRole("button", { name: "Clear filters" }).press("Enter");
+  await page.getByRole("button", { name: "Components", exact: true }).press("Enter");
+  const sheet = page.getByRole("dialog", { name: "Components" });
+  const search = sheet.getByRole("searchbox", { name: "Search components" });
   await expect(search).toBeFocused();
-  await page.getByRole("link", { name: "Button", exact: true }).press("Enter");
+  await search.fill("absent task");
+  await sheet.getByRole("button", { name: "Clear filters" }).press("Enter");
+  await expect(search).toBeFocused();
+  await sheet.getByRole("link", { name: "Unavailable action" }).press("Enter");
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Unavailable action" })).toBeFocused();
   const left = pane(page, "Left");
   const right = pane(page, "Right");
-  await right.getByLabel("Disabled", { exact: true }).uncheck();
-  await left.getByLabel("Motion", { exact: true }).press("Tab");
+  await inspector(page).getByLabel("Disabled", { exact: true }).press("Space");
+  await expect(upload(right)).toBeEnabled();
+  await expect(upload(left)).toBeDisabled();
+  await page.getByRole("button", { name: "Reset left" }).press("Tab");
+  await expect(upload(left)).toBeFocused();
+  await page.keyboard.press("Tab");
+  const editRight = page.getByRole("button", { name: "Edit right" });
+  await expect(editRight).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
   const reset = page.getByRole("button", { name: "Reset right" });
   await expect(reset).toBeFocused();
   await reset.press("Enter");
@@ -152,13 +194,15 @@ test("phone keyboard users can clear filters, leave both panes and reset", async
   await page.keyboard.press("Tab");
   await expect(upload(right)).toBeDisabled();
   await expect(upload(right)).toBeFocused();
-  await right.getByLabel("Motion", { exact: true }).press("Tab");
-  await expect(page.getByLabel("Button corner radius")).toBeFocused();
-  const headings = page.getByRole("heading", { name: /^(Left|Right)$/u });
-  const [first, second] = await headings.evaluateAll((rows) =>
-    rows.map((row) => row.getBoundingClientRect().top),
-  );
-  expect(second).toBeGreaterThan(first ?? 0);
+  await page.keyboard.press("Tab");
+  const variants = page.getByRole("region", { name: "Button variants" });
+  await expect(variants.getByRole("button", { name: "Primary" })).toBeFocused();
+  await variants.getByRole("button", { name: "Ghost" }).press("Tab");
+  await expect(inspector(page).getByRole("button", { name: "Properties" })).toBeFocused();
+  const leftBottom = await left.owner().evaluate((el) => el.getBoundingClientRect().bottom);
+  expect(
+    await right.owner().evaluate((el) => el.getBoundingClientRect().top),
+  ).toBeGreaterThanOrEqual(leftBottom);
   expect(await page.locator("main").evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
@@ -169,24 +213,31 @@ test("the right preview tries changes locally and its reset removes only that fa
   await page.goto(lab + "/button-disabled");
   const right = pane(page, "Right");
   const left = pane(page, "Left");
-  const apply = page.getByRole("button", { name: "Apply to app preview" });
-  await choose(page, "Button corner radius", "--tm-radius-sm");
+  const panel = inspector(page);
+  const apply = panel.getByRole("button", { name: "Apply to app preview" });
+  await expect(page.getByRole("button", { name: "Compare", pressed: true })).toBeVisible();
+  await choose(panel, "Button corner radius", "--tm-radius-sm");
   await expect(upload(right)).toHaveCSS("border-radius", "4px");
   await expect(upload(left)).toHaveCSS("border-radius", "6px");
   await expect(page.getByRole("button", { name: "Changes (0)" })).toBeVisible();
   await apply.click();
-  await page.getByRole("link", { name: "Dialog", exact: true }).click();
-  await choose(page, "Dialog corner radius", "--tm-radius-xl");
+  await expect(apply).toBeDisabled();
+  await components(page).getByRole("link", { name: "Dialog", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Preview", exact: true, pressed: true }),
+  ).toBeVisible();
+  await choose(panel, "Dialog corner radius", "--tm-radius-xl");
   await right.getByRole("button", { name: "Open dialog" }).click();
   await expect(right.getByRole("dialog")).toHaveCSS("border-radius", "12px");
   await page.keyboard.press("Escape");
   await apply.click();
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
   await page.getByRole("button", { name: "Reset left" }).click();
   await expect(page.getByRole("button", { name: "Changes (2)" })).toBeVisible();
   await page.getByRole("button", { name: "Reset right" }).click();
   await page.getByRole("button", { name: "Changes (1)" }).click();
   await expect(page.getByRole("button", { name: "Revert Button" })).toBeVisible();
-  await expect(page.getByLabel("Dialog corner radius")).toHaveAttribute(
+  await expect(panel.getByLabel("Dialog corner radius")).toHaveAttribute(
     "data-value",
     "--tm-radius-lg",
   );
@@ -199,12 +250,15 @@ test.describe("touch controls", () => {
     page,
   }) => {
     await page.goto(lab + "/button-disabled");
-    const links = page.getByRole("link", { name: /^(Guide|Test)$/u });
+    const panel = inspector(page);
+    await panel.getByRole("button", { name: "Evidence" }).tap();
+    const links = panel.getByRole("link", { name: /^(Guide|Test)$/u });
     await expect(links).toHaveCount(2);
     const sizes = await links.evaluateAll((elements) =>
       elements.flatMap((el) => [el.clientWidth, el.clientHeight]),
     );
     expect(Math.min(...sizes)).toBeGreaterThanOrEqual(40);
+    await panel.getByRole("button", { name: "Properties" }).tap();
     const left = pane(page, "Left");
     const button = upload(left);
     await button.tap({ force: true });
@@ -214,7 +268,8 @@ test.describe("touch controls", () => {
     await expect(explanation).toBeInViewport();
     await expect(count(left)).toHaveText("Actions 0");
     const reason = "Select a file and connect the host before uploading this example.";
-    await left.getByLabel("Reason").fill(reason);
+    await expect(panel.getByRole("button", { name: "Left", pressed: true })).toBeVisible();
+    await panel.getByLabel("Reason").fill(reason);
     await expect(button).toHaveAccessibleDescription(reason);
     const wrapped = left
       .getByRole("paragraph", { includeHidden: true })
@@ -225,7 +280,7 @@ test.describe("touch controls", () => {
         (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
       ),
     ).toBe(true);
-    await left.getByLabel("Disabled", { exact: true }).uncheck();
+    await panel.getByLabel("Disabled", { exact: true }).uncheck();
     await expect(wrapped).toHaveCount(0);
   });
 });
@@ -246,8 +301,7 @@ test("both disabled examples explain the reason and ignore keyboard and pointer 
     const frame = pane(page, side);
     const button = upload(frame);
     await expect(button).toBeVisible();
-    await page.getByRole("heading", { name: side, exact: true }).focus();
-    await page.keyboard.press("Tab");
+    await page.getByRole("button", { name: "Reset " + side.toLowerCase() }).press("Tab");
     await expect(button).toBeFocused();
     await expect(button).toHaveAccessibleDescription("Connect the host first");
     await expect(frame.getByRole("tooltip")).toContainText("Connect the host first");
@@ -260,7 +314,10 @@ test("both disabled examples explain the reason and ignore keyboard and pointer 
   await check("Right");
 });
 
-test("state, actions, display and reset stay in their own document", async ({ page, baseURL }) => {
+test("the inspector keeps state, actions, display and reset scoped to each preview", async ({
+  page,
+  baseURL,
+}) => {
   if (!baseURL) throw new Error("The gallery needs a local server");
   const origin = new URL(baseURL).origin;
   const unexpected: string[] = [];
@@ -279,38 +336,52 @@ test("state, actions, display and reset stay in their own document", async ({ pa
   await page.goto(lab + "/button-disabled");
   const right = pane(page, "Right");
   const left = pane(page, "Left");
-  await right.getByLabel("Disabled", { exact: true }).click();
+  const panel = inspector(page);
+  await expect(panel).toHaveCount(1);
+  await expect(panel.getByRole("button", { name: "Right", pressed: true })).toBeVisible();
+  await panel.getByLabel("Disabled", { exact: true }).uncheck();
   await upload(right).click();
   await expect(count(right)).toHaveText("Actions 1");
   await expect(count(right)).toMatchAriaSnapshot('- status "Actions": "1"');
-  await right.getByLabel("Busy", { exact: true }).click();
+  const body = right.locator("body");
+  const fitWidth = await body.evaluate((el) => getComputedStyle(el).width);
+  await panel.getByLabel("Busy", { exact: true }).check();
   await upload(right).press("Enter");
   await expect(upload(right)).toHaveAttribute("aria-busy", "true");
   await expect(count(right)).toHaveText("Actions 1");
   const label = "A long button label ".repeat(8);
-  await right.getByLabel("Label", { exact: true }).fill(label);
+  const input = panel.getByLabel("Label", { exact: true });
+  await input.fill(label);
   await expect(right.getByRole("button", { name: /^A long button label/u })).toBeVisible();
-  await choose(right, "Theme", "Dark");
-  await choose(right, "Density", "Compact");
-  await choose(right, "Width", "320 px");
+  await choose(panel, "Theme", "Dark");
+  await choose(panel, "Density", "Compact");
+  await choose(panel, "Width", "320 px");
   await expect(right.locator("html")).toHaveClass(/dark/u);
   await expect(right.locator("html")).toHaveAttribute("data-density", "compact");
-  await expect(right.locator("body")).toHaveCSS("width", "320px");
+  await expect(body).toHaveCSS("width", "320px");
   await expect(upload(left)).toBeDisabled();
   await expect(count(left)).toHaveText("Actions 0");
   await expect(left.locator("html")).toHaveClass(/light/u);
   await expect(left.locator("html")).not.toHaveAttribute("data-density", "compact");
-  await left.getByLabel("Reason").fill("Select a file");
+  await page.getByRole("button", { name: "Edit left" }).click();
+  await expect(panel.getByRole("button", { name: "Left", pressed: true })).toBeVisible();
+  await expect(input).toHaveValue("Upload");
+  await expect(panel.getByLabel("Button corner radius")).toHaveCount(0);
+  await panel.getByLabel("Reason").fill("Select a file");
+  await page.getByRole("button", { name: "Edit right" }).click();
+  await expect(input).toHaveValue(label);
+  await expect(panel.getByLabel("Busy", { exact: true })).toBeChecked();
+  await expect(count(right)).toHaveText("Actions 1");
   await page.getByRole("button", { name: "Reset right" }).click();
+  await expect(input).toHaveValue("Upload");
+  await expect(panel.getByLabel("Width")).toHaveAttribute("data-value", "fit pane");
+  await expect(body).toHaveCSS("width", fitWidth);
   await expect(upload(left)).toHaveAccessibleDescription("Select a file");
   await expect(upload(right)).toHaveAccessibleDescription("Connect the host first");
   await page.getByRole("button", { name: "Reset left" }).click();
   await expect(upload(left)).toHaveAccessibleDescription("Connect the host first");
   await expect(count(right)).toHaveText("Actions 0");
   await expect(right.locator("html")).toHaveClass(/light/u);
-  expect(await right.locator("body").evaluate((el) => el.clientWidth)).toEqual(
-    await left.locator("body").evaluate((el) => el.clientWidth),
-  );
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0]);
   expect(unexpected).toEqual([]);
 });
@@ -318,7 +389,11 @@ test("state, actions, display and reset stay in their own document", async ({ pa
 test("Saving respects both pane and system motion through Button and Pill", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(lab + "/saving");
-  await expectReferences(page, "saving");
+  const panel = inspector(page);
+  await panel.getByRole("button", { name: "Evidence" }).click();
+  await expectReferences(panel, "saving");
+  await panel.getByRole("button", { name: "Properties" }).click();
+  await expect(page.getByRole("button", { name: "Compare", pressed: true })).toBeVisible();
   const left = pane(page, "Left");
   const right = pane(page, "Right");
   await Promise.all(
@@ -335,7 +410,7 @@ test("Saving respects both pane and system motion through Button and Pill", asyn
       expect(Math.max(...sizes)).toBeLessThanOrEqual(16);
     }),
   );
-  await choose(right, "Motion", "Reduced");
+  await choose(panel, "Motion", "Reduced");
   await expect(right.locator(".tm-spinner-mark:visible")).toHaveCount(2);
   await expect(left.locator(".tm-spinner-arc:visible")).toHaveCount(2);
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -348,6 +423,141 @@ test("Saving respects both pane and system motion through Button and Pill", asyn
   );
 });
 
+test("keyboard lookup respects text fields and exposes evidence before opening a match", async ({
+  page,
+}) => {
+  await page.goto(lab + "/button");
+  const label = inspector(page).getByLabel("Label", { exact: true });
+  await label.fill("server");
+  await label.press("/");
+  await expect(label).toHaveValue("server/");
+  await page.getByRole("heading", { level: 1 }).press("/");
+  const search = components(page).getByRole("searchbox");
+  await expect(search).toBeFocused();
+  await search.fill("button");
+  await search.press("ArrowDown");
+  const result = components(page).getByRole("link", {
+    name: "Button Playground design/Button.tsx",
+    exact: true,
+  });
+  await expect(result).toBeFocused();
+  await expect(result).toHaveAccessibleDescription("Index / button-disabled / Test linked");
+  await result.press("ArrowUp");
+  await expect(search).toBeFocused();
+  await search.press("Enter");
+  await expect(page).toHaveURL(lab + "/button-disabled");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});
+
+test("variant selection and live inputs survive Preview, Compare and a workspace visit", async ({
+  page,
+}) => {
+  await page.goto(lab);
+  const left = pane(page, "Left");
+  const right = pane(page, "Right");
+  await expect(left.owner()).toBeHidden();
+  await upload(right).click();
+  await expect(count(right)).toHaveText("Actions 1");
+  const compare = page.getByRole("button", { name: "Compare", exact: true });
+  await compare.click();
+  await page.getByRole("button", { name: "Edit left" }).click();
+  await page.getByRole("button", { name: "Danger", exact: true }).click();
+  await expect(upload(left)).toHaveClass(/tm-btn-danger/u);
+  await expect(upload(right)).toHaveClass(/tm-btn-primary/u);
+  await inspector(page).getByLabel("Label", { exact: true }).fill("Remove");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(left.owner()).toBeHidden();
+  await page.getByRole("link", { name: "App Preview", exact: true }).click();
+  await page.getByRole("link", { name: "Back to components" }).click();
+  await compare.click();
+  await expect(left.getByRole("button", { name: "Remove" })).toHaveClass(/tm-btn-danger/u);
+  await expect(count(right)).toHaveText("Actions 1");
+});
+
+test("on a phone the sample stays visible while its inspector scrolls", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(lab + "/button-disabled");
+  await choose(inspector(page), "Button corner radius", "--tm-radius-xl");
+  await Promise.all(
+    (["Left", "Right"] as const).map(async (side) => {
+      const button = upload(pane(page, side));
+      await expect(button).toBeInViewport({ ratio: 1 });
+      await expect(button).toHaveCSS("border-radius", side === "Right" ? "12px" : "6px");
+    }),
+  );
+  const menu = page.getByRole("button", { name: "Components", exact: true });
+  await menu.press("Enter");
+  await page.getByRole("searchbox").press("Escape");
+  await expect(menu).toBeFocused();
+});
+
+test("phone Dialog comparison leaves room for the focused field and the footer", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(lab + "/dialog");
+  const compare = page.getByRole("button", { name: "Compare" });
+  await compare.press("Enter");
+  await expect(compare).toBeFocused();
+  await expect(compare).toBeInViewport({ ratio: 1 });
+  async function fillDialog(side: "Left" | "Right") {
+    await inspector(page).getByRole("button", { name: side, exact: true }).click();
+    const frame = pane(page, side);
+    await frame.getByRole("button", { name: "Open dialog" }).click();
+    const input = frame.getByRole("textbox", { name: "Sample name" });
+    await expect(input).toBeInViewport({ ratio: 1 });
+    await input.fill(side);
+    await expect(frame.getByRole("button", { name: "Done" })).toBeInViewport({ ratio: 1 });
+  }
+  await fillDialog("Right");
+  await fillDialog("Left");
+  await inspector(page).getByRole("button", { name: "Right", exact: true }).click();
+  await expect(pane(page, "Right").getByRole("textbox", { name: "Sample name" })).toHaveValue(
+    "Right",
+  );
+});
+
+test("a failed catalogue cannot route a typed search to an unrelated example", async ({ page }) => {
+  await page.route("**/design-catalogue/inventory.json", (route) => route.abort(), { times: 1 });
+  await page.goto(lab + "/switch");
+  await expect(page.getByRole("alert")).toContainText("Could not load the catalogue");
+  const search = components(page).getByRole("searchbox");
+  await search.fill("Dialog");
+  await search.press("Enter");
+  await expect(page).toHaveURL(lab + "/switch");
+  await components(page).getByRole("button", { name: "Retry" }).click();
+  await expect(components(page).getByRole("button", { name: /All components/u })).toBeVisible();
+  await search.fill("Dialog");
+  await expect(components(page).getByRole("list", { name: "Results" })).toBeVisible();
+  await search.press("Enter");
+  await expect(page).toHaveURL(lab + "/dialog");
+});
+
+test("a short phone keeps Compare in sight when it gets keyboard focus", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 420 });
+  await page.goto(lab + "/dialog");
+  const compare = page.getByRole("button", { name: "Compare" });
+  await compare.press("Enter");
+  await expect(compare).toBeFocused();
+  await expect(compare).toBeInViewport({ ratio: 1 });
+});
+
+test.describe("narrow select", () => {
+  test.use({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true });
+  test("the preview toolbar leaves shell options reachable by touch", async ({ page }) => {
+    await page.goto(lab + "/select");
+    await page.getByRole("button", { name: "Compare" }).tap();
+    const right = pane(page, "Right");
+    const select = right.getByLabel("Shell");
+    await select.tap();
+    await right.getByRole("option", { name: "Bash", exact: true }).tap();
+    await expect(right.getByRole("listbox")).toHaveCount(0);
+    await select.tap();
+    await right.getByRole("option", { name: "Zsh", exact: true }).tap();
+    await expect(select).toHaveAttribute("data-value", "zsh");
+  });
+});
+
 function placeholder(el: Element) {
   const { color, opacity } = getComputedStyle(el, "::placeholder");
   return { color, opacity };
@@ -357,7 +567,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`Lab controls keep readable text in ${colorScheme} mode`, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
     await page.goto(lab);
-    const search = page.getByRole("searchbox", { name: "Search components" });
+    const search = components(page).getByRole("searchbox", { name: "Search components" });
     const { muted, fill, primary, onPrimary } = await search.evaluate((el) => {
       const style = getComputedStyle(el);
       // Resolve the fill's color-mix() the same way as the input background.
@@ -377,6 +587,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(search).toHaveCSS("background-color", fill);
     expect(await search.evaluate(placeholder)).toEqual(hint);
 
+    const changes = page.getByRole("button", { name: "Changes (0)" });
+    await changes.click();
     const reset = page.getByRole("button", { name: "Reset draft" });
     await expect(reset).toBeDisabled();
     await expect(reset).toHaveAccessibleDescription("The draft is empty");
@@ -385,17 +597,17 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(reset.getByText("Reset draft")).toHaveCSS("opacity", "1");
     await expect(reset).toHaveCSS("border-style", "dashed");
 
-    await page.getByRole("link", { name: "Button", exact: true }).click();
-    const frame = pane(page, "Right");
-    if (colorScheme === "dark") await choose(frame, "Theme", "Dark");
-    const label = frame.getByRole("textbox", { name: "Label" });
-    const reason = frame.getByRole("textbox", { name: "Reason" });
+    await changes.press("Escape");
+    await components(page).getByRole("link", { name: "Unavailable action" }).click();
+    const panel = inspector(page);
+    const label = panel.getByRole("textbox", { name: "Label" });
+    const reason = panel.getByRole("textbox", { name: "Reason" });
     await label.clear();
     await reason.clear();
     expect(await label.evaluate(placeholder)).toEqual(hint);
     expect(await reason.evaluate(placeholder)).toEqual(hint);
 
-    const apply = page.getByRole("button", { name: "Apply to app preview" });
+    const apply = panel.getByRole("button", { name: "Apply to app preview" });
     const caption = apply.getByText("Apply to app preview");
     // Keep the pair verified by theme-contrast.test.ts intact through hover and press.
     async function checkPrimary() {
@@ -406,6 +618,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(caption).toHaveCSS("opacity", "1");
       await expect(caption).toHaveCSS("text-decoration-line", "underline");
     }
+    await expect(apply).toBeDisabled();
+    await choose(panel, "Button corner radius", "--tm-radius-sm");
     await apply.hover();
     await checkPrimary();
     await page.mouse.down();
