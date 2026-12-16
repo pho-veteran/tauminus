@@ -3,6 +3,7 @@
 
 import type { CommandError, HostTestView } from "./bindings.ts";
 import { FAKE_FINGERPRINT, FAKE_PASSWORD } from "./fake.ts";
+import { isSeedDestination } from "./fake-seed.ts";
 import type { HostInput, KeyReplacementSpec, LinkLimitsSpec } from "./hosts.ts";
 import { type PromptHandler, SessionCommandError } from "./sessions.ts";
 
@@ -35,6 +36,7 @@ export async function fakeHostTest(
   }
   const host = input.address;
   const port = settings.port ?? 22;
+  if (isSeedDestination(input.id, host, port)) return { kind: "connected" };
   const endpoint = `${settings.user || "me"}@${host}`;
   if (host === "offline.test") {
     throw fail(

@@ -18,6 +18,33 @@ function workspace(page: Page) {
   return page.getByTitle("App Preview", { exact: true }).contentFrame();
 }
 
+function terminal(page: Page) {
+  return workspace(page).getByRole("textbox", { name: "Terminal input", exact: true }).first();
+}
+
+const entry = /\/(?:src\/main\.tsx|assets\/main-[\w-]+\.js)(?:\?.*)?$/u;
+
+async function delaySample(page: Page) {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    entry,
+    async (route) => {
+      await pending;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  return async () => {
+    const loaded = page.waitForResponse(entry);
+    release();
+    await loaded;
+    await expect(terminal(page)).toBeVisible({ timeout: 30_000 });
+  };
+}
+
 async function apply(page: Page, component: "Button" | "Dialog", token: string) {
   await page.getByLabel(component + " corner radius").click();
   await page.getByRole("option", { name: token, exact: true }).click();
@@ -215,18 +242,104 @@ test("a reload and a normal workspace launch cannot inherit the Lab draft", asyn
   await expect(page.getByRole("button", { name: "Reset draft" })).toHaveCount(0);
 });
 
+test("an untouched Studio launch gives the terminal keyboard focus", async ({ page }) => {
+  await page.goto(studio);
+  await expect(terminal(page)).toBeFocused({ timeout: 30_000 });
+});
+
+for (const layout of ["desktop", "phone"]) {
+  test.describe(layout, () => {
+    if (layout === "phone")
+      test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+    test("activating Original during launch keeps keyboard focus", async ({ page }) => {
+      const original = page.getByRole("button", { name: "Original", exact: true });
+      const launch = await delaySample(page);
+      await page.goto(studio, { waitUntil: "domcontentloaded" });
+      await expect(original).toBeFocused();
+      await page.keyboard.press(layout === "desktop" ? "Enter" : "Space");
+      await expect(original).toHaveAttribute("aria-pressed", "true");
+      await launch();
+      await expect(original).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("button", { name: "Preview", exact: true })).toBeFocused();
+    });
+
+    test("delayed launch respects Tab and F6", async ({ page }) => {
+      const original = page.getByRole("button", { name: "Original", exact: true });
+      const preview = page.getByRole("button", { name: "Preview", exact: true });
+      const launch = await delaySample(page);
+      await page.goto(studio, { waitUntil: "domcontentloaded" });
+      await expect(original).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(preview).toBeFocused();
+      await launch();
+      await expect(preview).toBeFocused();
+      await page.keyboard.press("F6");
+      await expect(terminal(page)).toBeFocused();
+      await page.keyboard.press("F6");
+      await expect(original).toBeFocused();
+      await page.getByRole("button", { name: "Return to workspace" }).click();
+      await expect(terminal(page)).toBeFocused();
+    });
+
+    test("switching samples preserves Revert Button and Back to components", async ({ page }) => {
+      await page.goto(editor);
+      await apply(page, "Button", "--tm-radius-sm");
+      await page.getByRole("link", { name: "App Preview", exact: true }).click();
+      await expect(terminal(page)).toBeFocused({ timeout: 30_000 });
+      const loadHosts = await delaySample(page);
+      await page.getByRole("button", { name: "Ten hosts", exact: true }).press("Enter");
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("button", { name: "Changes (1)" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Tab");
+      const revert = page.getByRole("button", { name: "Revert Button" });
+      await expect(revert).toBeFocused();
+      await loadHosts();
+      await expect(revert).toBeFocused();
+      await page.keyboard.press("F6");
+      await expect(revert).toBeHidden();
+      await expect(terminal(page)).toBeFocused();
+
+      const loadStudio = await delaySample(page);
+      await page.getByRole("button", { name: "Studio", exact: true }).press("Enter");
+      await page.keyboard.press("Shift+Tab");
+      const back = page.getByRole("link", { name: "Back to components" });
+      await expect(back).toBeFocused();
+      await loadStudio();
+      await expect(back).toBeFocused();
+      const pane = workspace(page).getByTestId("terminal-host").first();
+      if (layout === "phone") await pane.tap();
+      else await pane.click();
+      await expect(terminal(page)).toBeFocused();
+    });
+  });
+}
+
 test("a failed workspace seed offers recovery without starting a real client", async ({ page }) => {
   const entries: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/src/main.tsx") entries.push(request.url());
+    if (entry.test(request.url())) entries.push(request.url());
   });
-  await page.route("**/e2e/fixtures/data.ts*", (route) => route.abort(), { times: 1 });
+  await page.route(
+    /\/(?:e2e\/fixtures\/data\.ts|assets\/studio-[\w-]+\.js)(?:\?.*)?$/u,
+    (route) => route.abort(),
+    { times: 1 },
+  );
   await page.goto(tenHosts);
   const app = workspace(page);
   await expect(app.getByRole("alert")).toContainText("Could not load the sample workspace");
   expect(entries).toHaveLength(0);
+  const retry = await delaySample(page);
   await app.getByRole("button", { name: "Retry" }).click();
+  const back = page.getByRole("link", { name: "Back to components" });
+  await back.focus();
+  await retry();
   await expect(app.getByRole("treeitem", { name: "dev-box", exact: true })).toBeVisible();
+  await expect(back).toBeFocused();
   expect(entries).toHaveLength(1);
 });
 

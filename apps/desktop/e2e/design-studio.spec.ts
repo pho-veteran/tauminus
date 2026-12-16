@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Tauminus contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type FrameLocator, type Page } from "@playwright/test";
 
 const studio = "/design-gallery.html#lab/app/studio";
 
@@ -95,6 +95,95 @@ test("Studio and Ten hosts show the operating system of each sample host", async
   await expect(mark("ci-runner-02", "Debian")).toBeVisible();
 });
 
+async function hostAction(app: FrameLocator, host: string, action: string) {
+  await app
+    .getByRole("treeitem", { name: host, exact: true })
+    .getByRole("button", { name: `More actions for ${host}`, exact: true })
+    .click();
+  await app
+    .getByRole("menu", { name: `Actions for ${host}`, exact: true })
+    .getByRole("menuitem", { name: action, exact: true })
+    .click();
+}
+
+async function checkEnvironment(app: FrameLocator, host: string) {
+  await hostAction(
+    app,
+    host,
+    host === "This computer" ? "Settings for This computer" : "Host settings",
+  );
+  const settings = app.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Check environment", exact: true }).click();
+  const environment = settings.getByRole("list", { name: `Environment of ${host}`, exact: true });
+  await expect(environment.getByText("Shells", { exact: true })).toBeVisible();
+  return environment;
+}
+
+test.describe("Studio host details", () => {
+  test("This computer still reports Windows and Windows shells after a check", async ({ page }) => {
+    const app = await openStudio(page);
+    const local = app.getByRole("treeitem", { name: "This computer", exact: true });
+    await expect(local.getByRole("img", { name: "Windows", exact: true })).toBeVisible();
+    const environment = await checkEnvironment(app, "This computer");
+    const rows = environment.getByRole("listitem");
+    await expect.soft(rows.filter({ hasText: /^System/u })).toContainText("Windows");
+    const shells = rows.filter({ hasText: /^Shells/u });
+    await expect.soft(shells).toContainText("PowerShell", { useInnerText: true });
+    await expect.soft(shells).toContainText("cmd", { useInnerText: true });
+  });
+
+  for (const [host, user] of [
+    ["dev-box", "vinh"],
+    ["ci-runner-02", "ci"],
+  ] as const) {
+    test(`${host} reports its Linux account and running agents`, async ({ page }) => {
+      const app = await openStudio(page);
+      const environment = await checkEnvironment(app, host);
+      await expect(environment.getByText("Linux", { exact: true })).toBeVisible();
+      await expect.soft(environment.getByText(user, { exact: true })).toBeVisible();
+      const found = (agent: string) =>
+        environment.getByRole("button", { name: `${agent}: Found`, exact: true });
+      await expect.soft(found("Claude Code")).toBeVisible();
+      if (host === "dev-box") await expect.soft(found("Gemini CLI")).toBeVisible();
+    });
+  }
+
+  test("Connect opens an interactive sample shell on dev-box", async ({ page }) => {
+    const app = await openStudio(page);
+    await hostAction(app, "dev-box", "Connect");
+    await expect(
+      app.getByRole("tab", { name: "dev-box", exact: true, selected: true }),
+    ).toBeVisible();
+    const pane = app.locator('section[data-focused="true"]');
+    await expect(pane).toContainText("$");
+    await expect(pane).not.toContainText("could not resolve");
+    const input = pane.getByRole("textbox", { name: "Terminal input" });
+    await input.pressSequentially("echo connected");
+    await input.press("Enter");
+    await expect(pane.locator(".xterm-rows").getByText("connected", { exact: true })).toBeVisible();
+  });
+});
+
+test("Studio shows the changes for the active project and the Ranking diff", async ({ page }) => {
+  const app = await openStudio(page);
+  const inspector = app.getByRole("region", { name: "Project Inspector" });
+  const changes = inspector.getByRole("tab", { name: "Changes", exact: true });
+  await changes.click();
+  const rank = inspector.getByTitle("rank.ts", { exact: true });
+  await expect(rank).toBeVisible();
+  await expect(inspector.getByTitle("README.md", { exact: true })).toBeVisible();
+  await expect(inspector).not.toContainText("conflict.txt");
+  await rank.dblclick();
+  await expect(app.getByRole("region", { name: "Diff for rank.ts" })).toContainText("base + 2");
+  await app.getByRole("button", { name: /^Embeddings\./u }).click();
+  await changes.click();
+  await expect(inspector.getByTitle("metrics.json", { exact: true })).toBeVisible();
+  await expect(rank).toHaveCount(0);
+  await app.getByRole("button", { name: /^Build\./u }).click();
+  await changes.click();
+  await expect(inspector.getByText("Working tree clean")).toBeVisible();
+});
+
 test("Studio opens each single-pane agent without a missing-pane warning", async ({ page }) => {
   const app = await openStudio(page);
   const warning = app.getByText("The agent's pane could not be found in the open session");
@@ -139,8 +228,8 @@ test("Studio on a phone navigates between a live agent, its files and hosts", as
   const nav = app.getByRole("navigation", { name: "Workspace views" });
   const agents = nav.getByRole("button", { name: /^Agents/u });
   await expect(agents).toHaveAccessibleName("Agents, 1 needs input");
-  await app.getByRole("button", { name: "n Revert, answer" }).click();
-  await expect(app.locator(".xterm-rows:visible")).toContainText("Answer received: Revert");
+  await app.getByRole("button", { name: "n Request revert, answer" }).click();
+  await expect(app.locator(".xterm-rows:visible")).toContainText("Answer received: Request revert");
   expect(await nav.evaluate(() => window.tauminusSentToHost)).toEqual(["n"]);
   await expect(agents).toHaveAccessibleName("Agents");
   const command = app.getByRole("textbox", { name: "Command", exact: true });

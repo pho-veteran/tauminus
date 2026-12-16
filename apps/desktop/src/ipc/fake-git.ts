@@ -6,6 +6,7 @@ import type {
   GitBranchView,
   GitCommitTrees,
   GitCommitView,
+  GitDiffContentView,
   GitDiffScopeSpec,
   GitDiffView,
   GitFileStateSpec,
@@ -17,6 +18,53 @@ import type {
 import { SessionCommandError } from "./sessions.ts";
 
 const encoder = new TextEncoder();
+
+interface TextEdit {
+  line: number;
+  before: readonly string[];
+  after: readonly string[];
+}
+
+function counts({ before, after }: TextEdit) {
+  return { additions: after.length, deletions: before.length, binary: false };
+}
+
+const range = (start: number, count: number) => (count === 1 ? start : `${start},${count}`);
+
+function patch(edit: TextEdit): GitDiffContentView {
+  const { line, before, after } = edit;
+  const oldStart = before.length ? line : line - 1;
+  const newStart = after.length ? line : line - 1;
+  return {
+    kind: "patch",
+    stats: counts(edit),
+    hunks: [
+      {
+        header: `@@ -${range(oldStart, before.length)} +${range(newStart, after.length)} @@`,
+        oldStart,
+        oldCount: before.length,
+        newStart,
+        newCount: after.length,
+        lines: [
+          ...before.map((text, i) => ({
+            kind: "deletion" as const,
+            text,
+            oldLine: line + i,
+            newLine: null,
+            noNewline: false,
+          })),
+          ...after.map((text, i) => ({
+            kind: "addition" as const,
+            text,
+            oldLine: null,
+            newLine: line + i,
+            noNewline: false,
+          })),
+        ],
+      },
+    ],
+  };
+}
 
 function entry(
   path: string,
@@ -63,11 +111,21 @@ export class FakeGitClient implements GitClient {
 
   readonly #projects = new Map<string, GitStatusView>();
   readonly #tracked = new Map<string, Set<string>>();
+  readonly #edits = new Map<string, ReadonlyMap<string, TextEdit | null>>();
   /** What each previewed commit tree changes against HEAD: its staged entries. */
   readonly #trees = new Map<string, GitStatusEntryView[]>();
   /** The last commit message per project, for an amend. */
   #revision = 0;
   readonly #last = new Map<string, string>();
+
+  /** Seed one repository before it opens. A null edit denotes a clean tracked file. */
+  seedProject(id: string, root: string, files: ReadonlyMap<string, TextEdit | null>): void {
+    const status = this.#project(id);
+    status.repoRoot = root;
+    status.entries = [...files].flatMap(([path, edit]) => (edit ? [entry(path, "modified")] : []));
+    this.#tracked.set(id, new Set(files.keys()));
+    this.#edits.set(id, files);
+  }
 
   #project(projectId: string): GitStatusView {
     if (projectId === "not-a-repository" || projectId === "home") {
@@ -126,7 +184,9 @@ export class FakeGitClient implements GitClient {
       status.reviewId = JSON.stringify(status.entries);
       if (withCounts)
         for (const file of status.entries) {
-          if (file.state !== "conflicted" && file.path !== "large untracked.txt") {
+          const edit = this.#edits.get(projectId)?.get(file.path);
+          if (edit) file.stats = counts(edit);
+          else if (file.state !== "conflicted" && file.path !== "large untracked.txt") {
             file.stats =
               file.path === "large.txt"
                 ? { additions: 200000, deletions: 2, binary: false }
@@ -170,6 +230,8 @@ export class FakeGitClient implements GitClient {
       if (file.state === "conflicted" && scope !== "head") {
         return { ...diff, content: { kind: "conflicted" } };
       }
+      const edit = this.#edits.get(projectId)?.get(path);
+      if (edit) return { ...diff, content: patch(edit) };
       if (path === "image.png") {
         return {
           ...diff,
@@ -191,30 +253,7 @@ export class FakeGitClient implements GitClient {
         file.state === "conflicted"
           ? ["<<<<<<< HEAD", "Updated content", "=======", "Incoming content", ">>>>>>> branch"]
           : ["Updated content"];
-      return {
-        ...diff,
-        content: {
-          kind: "patch",
-          stats: { additions: additions.length, deletions: 0, binary: false },
-          hunks: [
-            {
-              header:
-                additions.length === 1 ? "@@ -0,0 +1 @@" : `@@ -0,0 +1,${additions.length} @@`,
-              oldStart: 0,
-              oldCount: 0,
-              newStart: 1,
-              newCount: additions.length,
-              lines: additions.map((text, index) => ({
-                kind: "addition" as const,
-                text,
-                oldLine: null,
-                newLine: index + 1,
-                noNewline: false,
-              })),
-            },
-          ],
-        },
-      };
+      return { ...diff, content: patch({ line: 1, before: [], after: additions }) };
     });
   }
 
@@ -459,7 +498,7 @@ export class FakeGitClient implements GitClient {
   }
 }
 
-const shared = new FakeGitClient();
+export const fakeGit = new FakeGitClient();
 
 export interface FakeGitFixture extends GitClient {
   saved(this: void, project: string, path: string, text: string): Promise<void>;
@@ -471,5 +510,5 @@ declare global {
 }
 
 export function sharedFakeGit(): GitClient {
-  return globalThis.tauminusGitFixture ?? shared;
+  return globalThis.tauminusGitFixture ?? fakeGit;
 }

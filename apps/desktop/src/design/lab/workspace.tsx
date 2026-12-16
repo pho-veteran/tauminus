@@ -83,6 +83,7 @@ export function Workspace({
   const frame = useRef<HTMLIFrameElement>(null);
   const original = useRef<HTMLButtonElement>(null);
   const previous = useRef<HTMLElement | null>(null);
+  const toolbarFocus = useRef<HTMLElement | null>(null);
 
   function apply() {
     const doc = frame.current?.contentDocument;
@@ -90,6 +91,7 @@ export function Workspace({
   }
 
   const resume = useCallback(() => {
+    toolbarFocus.current = null;
     if (previous.current?.isConnected) previous.current.focus();
     else frame.current?.contentWindow?.focus();
   }, []);
@@ -108,13 +110,32 @@ export function Workspace({
     };
     window.addEventListener("keydown", returnKey);
     original.current?.focus();
+    // Initial focus is provisional until the user chooses a toolbar control.
+    toolbarFocus.current = null;
     return () => window.removeEventListener("keydown", returnKey);
   }, [resume]);
 
   if (import.meta.env.MODE !== "e2e") return <Instructions />;
   return (
     <main className="lab-workspace">
-      <header className="lab-bar">
+      <header
+        className="lab-bar"
+        onFocusCapture={(e) => {
+          toolbarFocus.current = e.target;
+        }}
+        onKeyDownCapture={(e) => {
+          if (e.key === "Tab") toolbarFocus.current = null;
+          if ((e.key === "Enter" || e.key === " ") && e.target instanceof HTMLElement)
+            toolbarFocus.current = e.target;
+        }}
+        onPointerDownCapture={(e) => {
+          if (e.target instanceof Element) toolbarFocus.current = e.target.closest("button, a");
+        }}
+        onBlurCapture={(e) => {
+          // Cross-document blur fires before the terminal's focusin and can unmount Changes.
+          if (e.relatedTarget === null && toolbarFocus.current === e.target) e.stopPropagation();
+        }}
+      >
         <a href={back} aria-label="Back to components">
           <ArrowLeft />
           <span>Back to components</span>
@@ -164,8 +185,19 @@ export function Workspace({
           apply();
           const doc = frame.current?.contentDocument;
           previous.current = null;
+          doc?.addEventListener(
+            "pointerdown",
+            () => {
+              toolbarFocus.current = null;
+            },
+            true,
+          );
           doc?.addEventListener("focusin", () => {
             previous.current = doc.querySelector<HTMLElement>(":focus");
+            // Only terminal startup competes with the toolbar. Other controls own their focus.
+            if (previous.current?.closest(".terminal-host"))
+              toolbarFocus.current?.focus({ preventScroll: true });
+            else toolbarFocus.current = null;
           });
           frame.current?.contentWindow?.addEventListener(
             "keydown",
