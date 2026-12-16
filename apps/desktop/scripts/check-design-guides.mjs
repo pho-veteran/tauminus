@@ -13,12 +13,17 @@ const root = new URL("../../../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
 const anchorTag = (name) => `<a name="${name}"></a>`;
 
-function linksIn(markdown) {
+function linksIn(tokens) {
   const links = new Set();
-  void marked.walkTokens(marked.lexer(markdown), (token) => {
+  void marked.walkTokens(tokens, (token) => {
     if (token.type === "link") links.add(token.href);
   });
   return links;
+}
+
+function lineRange(fragment) {
+  const match = /^L([1-9]\d*)(?:-L([1-9]\d*))?$/u.exec(fragment);
+  return match && { start: Number(match[1]), end: Number(match[2] ?? match[1]) };
 }
 
 function checkLinks(design, links) {
@@ -39,10 +44,9 @@ function checkLinks(design, links) {
       );
       assert.ok(found || source.includes(anchorTag(fragment)), `Broken anchor: ${href}`);
     } else {
-      const range = /^L([1-9]\d*)(?:-L([1-9]\d*))?$/u.exec(fragment);
-      const end = Number(range?.[2] ?? range?.[1]);
+      const range = lineRange(fragment);
       assert.ok(
-        range && Number(range[1]) <= end && end <= source.trimEnd().split("\n").length,
+        range && range.start <= range.end && range.end <= source.trimEnd().split("\n").length,
         `Broken line link: ${href}`,
       );
     }
@@ -55,39 +59,52 @@ export function checkGuides(entries, inventory, design) {
     design.includes("`" + revision + "`"),
     `Check guide revision against ${inventory.revision}`,
   );
-  const keys = new Set(inventory.records.map(({ key }) => key));
+  const records = new Map(inventory.records.map((record) => [record.key, record]));
   const ids = new Set();
   const used = new Set();
-  const links = linksIn(design);
+  const tokens = marked.lexer(design);
+  const links = linksIn(tokens);
+  const rows = tokens.flatMap((token) => (token.type === "table" ? token.rows : []));
+  const tasks = rows.find(([label]) => label.text === "End-to-end tasks")?.[1]?.tokens ?? [];
   assert.ok(entries.length, "No design guides");
   for (const { id, key, title, terms, anchor, test } of entries) {
     assert.ok(!ids.has(id), `duplicate case ID ${id}`);
     ids.add(id);
     assert.ok(!used.has(key), `${id}: duplicate guide for ${key}`);
     used.add(key);
-    assert.ok(keys.has(key), `${id}: stale key ${key}`);
+    const record = records.get(key);
+    assert.ok(record, `${id}: stale key ${key}`);
     assert.ok(
       Array.isArray(terms) && terms.length && terms.every((t) => typeof t === "string" && t.trim()),
       `${id}: invalid terms`,
     );
-    const parts = design.split(anchorTag(anchor));
-    assert.ok(
-      parts.length === 2 && links.has("#" + anchor),
-      `${id}: missing or duplicate anchor ${anchor}`,
+    const matches = tasks.filter(
+      (token) => token.type === "link" && terms.includes(token.text.split(" · ")[0]),
     );
+    assert.ok(
+      matches.length === 1 && matches[0].href === "#" + anchor,
+      `${id}: expected task link to #${anchor}`,
+    );
+    const parts = design.split(anchorTag(anchor));
+    assert.ok(parts.length === 2, `${id}: missing or duplicate anchor ${anchor}`);
     const section = parts[1].split(/\n(?:<a name=|## )/u)[0];
     assert.ok(
       section.includes(`### ${title}\n`) && section.includes("`" + id + "`"),
       `${id}: check title and case ID at ${anchor}`,
     );
-    const files = new Set([...linksIn(section)].map((href) => href.split("#")[0]));
-    const module = key.split("#")[0];
+    const targets = [...linksIn(marked.lexer(section))].map((href) => href.split("#"));
+    const source = "../apps/desktop/src/" + key.split("#")[0];
+    const linked = targets.some(([file, fragment]) => {
+      if (file !== source) return false;
+      const range = lineRange(fragment);
+      return range && range.start <= record.line && record.line <= range.end;
+    });
     assert.ok(
-      section.includes("`" + key + "`") && files.has(`../apps/desktop/src/${module}`),
-      `${id}: missing source for ${key}`,
+      section.includes("`" + key + "`") && linked,
+      `${id}: missing declaration link for ${key} at line ${record.line}`,
     );
     assert.ok(
-      /\.(?:test|spec)\.tsx?$/u.test(test) && files.has(`../${test}`),
+      /\.(?:test|spec)\.tsx?$/u.test(test) && targets.some(([file]) => file === `../${test}`),
       `${id}: missing test link ${test}`,
     );
   }
@@ -95,7 +112,7 @@ export function checkGuides(entries, inventory, design) {
   return links.size;
 }
 
-if (import.meta.main) {
+if (process.argv[1] === import.meta.filename) {
   try {
     const file = process.argv[2] ?? new URL("apps/desktop/design-catalogue/inventory.json", root);
     const inventory = JSON.parse(readFileSync(file, "utf8"));
