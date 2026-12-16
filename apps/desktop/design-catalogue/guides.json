@@ -1,0 +1,35 @@
+[
+  {
+    "id": "button-disabled",
+    "key": "design/Button.tsx#Button",
+    "title": "Explain an unavailable action",
+    "terms": ["Upload", "disabled", "unavailable action", "blocked action", "reason", "tooltip"],
+    "anchor": "button-disabled",
+    "test": "apps/desktop/e2e/design-primitives.spec.ts"
+  },
+  {
+    "id": "saving",
+    "key": "design/Button.tsx#Spinner",
+    "title": "Show work in progress",
+    "terms": ["Saving", "busy", "progress", "Button", "Pill", "reduced motion", "static mark"],
+    "anchor": "saving",
+    "test": "apps/desktop/src/design/Button.test.tsx"
+  },
+  {
+    "id": "host-row",
+    "key": "features/hosts/HostTree.tsx#HostRow",
+    "title": "Find a host row action",
+    "terms": [
+      "host row",
+      "HostTree",
+      "Add project",
+      "row menu",
+      "dev-box",
+      "ten-hosts",
+      "Shift+F10",
+      "return focus"
+    ],
+    "anchor": "host-row",
+    "test": "apps/desktop/e2e/tree-menus.spec.ts"
+  }
+]

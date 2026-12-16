@@ -1,8 +1,209 @@
 # Design system
 
 Build desktop controls with the components in `apps/desktop/src/design`.
-`design/primitives.css` styles them with the theme values in `design/tokens.css`.
-`app/styles.css` exposes those tokens as Tailwind utilities for feature views.
+Use their TypeScript props for signatures, [primitives.css](../apps/desktop/src/design/primitives.css)
+for styles and [tokens.css](../apps/desktop/src/design/tokens.css) for values.
+[styles.css](../apps/desktop/src/app/styles.css) exposes the tokens as Tailwind utilities.
+
+## Find a UI task
+
+| Start with | Where to look |
+|---|---|
+| Foundations | [Tokens](#tokens) for colour roles, spacing, typography, density and motion. [Primitives](#primitives) for icons. |
+| Controls | [Button and IconButton](#button-disabled), [Pill and Spinner](#saving), [fields and other primitives](#primitives) and their [CSS classes](#component-classes). |
+| Interaction patterns | [Explain an unavailable action](#button-disabled), [show work in progress](#saving) or [return focus from a menu](#host-row). |
+| Feature components | [SFTP transfer steps and Guard Helper](#button-disabled) own their reasons. [HostTree](#host-row) owns host navigation. |
+| End-to-end tasks | [Upload · disabled](#button-disabled), [Saving · reduced motion](#saving), [dev-box · row actions](#host-row). |
+
+**Requirements.** Follow the [accessibility spec](spec.md#24-interaction-and-accessibility)
+and [requirements](plan/requirements.md). Keep keyboard access and visible focus
+(24-R1), name icon controls and convey status in text (24-R3), explain unavailable
+actions (24-R4), respect reduced motion (24-R5) and offer a way in without hover
+(23-R11). Use tokens and check text contrast (I11). Keep the React and Vite
+boundary in [ADR 0001](adr/0001-ui-framework.md).
+
+**Run the examples.** From the repository root, run
+`pnpm --filter @tauminus/desktop dev:e2e` and open `/design-gallery.html` at
+the printed origin. The [gallery](../apps/desktop/design-gallery.html) uses
+real controls with synthetic input. For the full workspace, follow the
+[host row walkthrough](#host-row) to seed the [browser harness](../apps/desktop/e2e/README.md).
+A plain visit to `/` does not load that fixture.
+
+**Reading a guide.** Each case gives the task, declaration key, caller's
+decision, steps to repeat and limits of the evidence. Use the
+[component inventory](design-inventory.md) to check imports and callers.
+Its [search boundary](design-inventory.md#search-boundary) explains why a
+dynamic lookup can need manual inspection. Source and Chromium observations
+below refer to `2fee09b9`. A source match alone cannot prove a state ran.
+
+<a name="button-disabled"></a>
+
+### Explain an unavailable action
+
+**Upload · disabled · `button-disabled`.** Use a labelled button when the
+user can act once a prerequisite is met. The caller decides when and why.
+For work already in flight, see [Saving](#saving).
+
+**Read-only exercise.** To explain why Upload takes focus, link both the
+gallery example and a real caller below. Report each label, the blocking
+condition and the exact reason. Explain how to verify the description and
+blocked click, then stop without editing files.
+
+**Source.** `design/Button.tsx#Button` is the [shared Button](../apps/desktop/src/design/Button.tsx#L43-L106).
+Import it from [`@/design/index.ts`](../apps/desktop/src/design/index.ts)
+or `@/design/Button.tsx`. The default variant is `secondary`. The other
+variants are `primary`, `danger` and `ghost`. Size defaults to `md`, with
+`sm` for small buttons. Both `disabled` and `busy` default to false.
+Use [IconButton](../apps/desktop/src/design/Button.tsx#L108-L165) with
+`icon` and a required `label` for an icon-only action. The
+[private Button in PromptDialog](../apps/desktop/src/features/ssh/PromptDialog.tsx#L291-L314)
+shares CSS classes but takes its own `primary` flag. It stays inside that dialog.
+
+**State.** Either flag sets `aria-disabled` and leaves native `disabled` off
+so Tab can reach the button. The click handler prevents the default action
+and skips the caller's callback. With `disabled` and a `reason`,
+Button adds a sibling [Reason](../apps/desktop/src/design/reason.tsx)
+to `aria-describedby` and exposes `data-reason` to
+[TooltipLayer](../apps/desktop/src/design/Tooltip.tsx#L47-L86).
+The name stays intact. Clearing `disabled` removes that explanation.
+Activation resumes when both flags are false. The outline uses
+`--tm-focus-ring` and the tip uses `--tm-tooltip-bg` and `--tm-tooltip-fg`.
+
+**Compare callers.** The [gallery Upload](../apps/desktop/src/design/gallery.tsx#L46-L58)
+always passes `disabled` and “Connect the host first”. The same Button
+gets different conditions and words in production.
+
+- In the compact transfer flow, [SftpPage](../apps/desktop/src/features/files/SftpPage.tsx#L438-L500)
+  disables **Next: destination** with “Connect the source to continue” until
+  the source is ready. **Next: files** checks that first, then “Connect the
+  destination to continue”, then “Choose a destination other than the source
+  folder” for the same host and path. **Next: review** and **Start transfer**
+  give “A transfer is starting” priority while working. Otherwise they use
+  the destination checks, then “Select files to transfer” for an empty selection.
+- [GuardHelper](../apps/desktop/src/features/hosts/GuardHelper.tsx#L541-L555)
+  lets the user confirm **Install helper** or **Update helper** in review.
+  While running, the same label has both `busy` and `disabled`, with
+  “The install is running”. **Hide** remains available.
+
+**Try it.** In the gallery, Tab from **Small** to **Upload**. Inspect the
+accessibility tree for name “Upload” and description “Connect the host first”.
+The tooltip reads “Upload. Connect the host first”. Escape hides it and keeps
+focus. Enter, Space and click cannot activate Upload.
+
+**Evidence.** The [tooltip test](../apps/desktop/e2e/design-primitives.spec.ts#L155-L173)
+checks hover text on Upload and keyboard focus on More actions. The
+[Button test](../apps/desktop/src/design/Button.test.tsx#L77-L97) checks
+suppressed clicks and the description. The gallery has no transfer callback.
+The [compact transfer test](../apps/desktop/src/features/files/SftpPage.test.tsx#L1287-L1320)
+checks the source, destination and selection reasons. The running install
+reason comes from source inspection. Upload covers one variant and size.
+
+<a name="saving"></a>
+
+### Show work in progress
+
+**Saving · busy · `saving`.** Use a busy [Button](#button-disabled) for an
+action that must wait before it can run again. Use a
+[Pill](../apps/desktop/src/design/Pill.tsx#L8-L33) to report status in text.
+A pill is a span with no Tab stop or live region. Import both parents from
+`@/design/index.ts`.
+
+**Source.** `design/Button.tsx#Spinner` is a [module export](../apps/desktop/src/design/Button.tsx#L9-L39)
+from `@/design/Button.tsx`. The [gallery](../apps/desktop/src/design/gallery.tsx#L49-L59)
+reaches it through two parents. Set `busy` on Button or change Pill's `tone`
+from its default `neutral` to `busy`. Each replaces its optional icon with
+an `aria-hidden` mark and keeps “Saving” visible. The primary button keeps
+focus, sets `aria-busy` and blocks repeat activation. Clear `busy` or change
+the tone when work ends to restore the icon. The caller supplies any new text.
+The mark inherits the foreground, `--tm-on-primary` on this button and
+`--tm-muted` on the pill.
+
+**Try it.** Check both controls on the same gallery page. In Chromium DevTools
+open Rendering and use the `prefers-reduced-motion` emulation.
+
+1. With `no-preference` and no `data-motion` on `<html>`, both arcs turn.
+2. Change only the media preference to `reduce`. Each arc disappears and
+   three static dots appear. Both labels still read “Saving”.
+3. Restore `no-preference` and confirm the arcs turn again. Set
+   `data-motion="reduced"` on `<html>` in Elements. Expect the same dots
+   and unchanged text. Remove the attribute to restore motion.
+
+**Evidence.** The [motion rules](../apps/desktop/src/design/primitives.css#L66-L114)
+implement both switches. The [browser tests](../apps/desktop/e2e/design-primitives.spec.ts#L35-L69)
+exercise the media preference and a [separate test](../apps/desktop/e2e/design-primitives.spec.ts#L110-L118)
+sets the root attribute. The [Button tests](../apps/desktop/src/design/Button.test.tsx#L19-L108)
+cover label, click suppression and a development warning inside a terminal.
+Keep the spinner outside and clear of every terminal pane. The gallery
+does not measure the [terminal frame budget](#layout-rules).
+
+<a name="host-row"></a>
+
+### Find a host row action
+
+**dev-box · row menu · `host-row`.** Use the full workspace to check a host
+action or focus return. The [gallery dev-box](../apps/desktop/src/design/gallery.tsx#L82-L102)
+only exercises Menu.
+
+**Source.** [HostsPanel](../apps/desktop/src/features/hosts/HostsPanel.tsx#L909-L982)
+supplies the host menu to [HostTree](../apps/desktop/src/features/hosts/HostTree.tsx#L659-L677).
+Follow `features/hosts/HostTree.tsx#HostRow` to the
+[private row](../apps/desktop/src/features/hosts/HostTree.tsx#L1235-L1302).
+Keep it private. The tree passes `row`, `menu` and `onToggle`. Expansion
+comes from `row.open`, with no separate local default. When `host.gone` is
+defined, the menu and Add project action disappear.
+[Item](../apps/desktop/src/features/hosts/HostTree.tsx#L992-L1075)
+owns the `treeitem`, its name, `aria-expanded` and roving Tab stop. Its hover,
+selection and focus styles use `--tm-hover`, `--tm-select` and `--tm-focus-border`.
+
+**Try it.** Run the [keyboard menu test](../apps/desktop/e2e/tree-menus.spec.ts#L9-L55)
+from the repository root. Append `--debug` to step past `frame(page).ready()`
+in Playwright Inspector and try the keys in the browser.
+
+```sh
+pnpm --filter @tauminus/desktop e2e e2e/tree-menus.spec.ts -g "mouse and keyboard"
+```
+
+1. The test seeds `/` with [TEN_HOSTS](../apps/desktop/e2e/fixtures/data.ts#L90-L96)
+   before navigation, the same seed as [ten-hosts](../apps/desktop/e2e/fixtures/scenarios.ts#L82-L92).
+   Focus the tree and use Up or Down to reach **dev-box**.
+2. The host starts open. Left collapses it, Right expands it and another
+   Right enters **Synapse**. Left on a closed child moves to its parent.
+   If the child is open, Left first collapses it. Enter or Space on the
+   host toggles its projects.
+3. On **dev-box**, press Shift+F10 or the Menu key. Expect **Actions for
+   dev-box**. Escape dismisses the menu and returns focus to **dev-box**.
+   Right-click and **More actions for dev-box** open the same actions.
+
+**Evidence.** The menu test compares all four triggers and checks focus
+return. [Tree key handling](../apps/desktop/src/features/hosts/host-tree.ts#L480-L515)
+and [its tests](../apps/desktop/src/features/hosts/host-tree.test.ts#L268-L290)
+cover branch navigation. This checks the seeded sidebar with in-memory clients.
+There is no standalone HostRow example or live connection in this exercise.
+
+## Check the guides
+
+[guides.json](../apps/desktop/design-catalogue/guides.json) maps each case ID,
+title and search terms to one inventory key, a plain anchor here and a
+repository-relative test path. Reuse that entry for a second task involving
+the same declaration. For a missing example, inspect the recorded caller and
+name a manual route or mark it unverified.
+
+With the inventory present, run these checks from the repository root.
+
+```sh
+node --test apps/desktop/scripts/check-design-guides.test.mjs
+node apps/desktop/scripts/check-design-guides.mjs
+pnpm --filter @tauminus/desktop exec vitest run src/design/Button.test.tsx src/features/hosts/host-tree.test.ts src/app/theme-contrast.test.ts src/features/files/SftpPage.test.tsx
+pnpm --filter @tauminus/desktop e2e e2e/design-primitives.spec.ts e2e/tree-menus.spec.ts --workers=2
+```
+
+The catalogue check validates keys, case IDs, guide anchors and local links.
+To check against a separate inventory at the same revision, pass the path to
+`inventory.json` as the script's argument.
+Run the browser checks separately to confirm interactions. Lab routes
+`#lab/button-disabled`, `#lab/saving`, `#lab/host-row` and the full App Preview
+`#lab/app/ten-hosts` are reserved for DS-03. Use the gallery and seeded test
+above until those routes are available.
 
 ## Tokens
 
@@ -39,6 +240,8 @@ The work area sits on the window color, and each pane is a rounded card with an
 
 Use the token name in CSS and the corresponding utility in JSX. For
 example, `bg-surface-1` reads `--tm-rail` and `shadow-lg` reads `--tm-shadow-lg`.
+Use `--tm-space-*` for gaps and padding. Button spaces its icon and label
+with `--tm-space-2` while `--tm-ctl-h` follows the selected density.
 
 `data-ui-size` (`small`, `large`), `data-density` (`compact`, `comfortable`) and
 `data-motion="reduced"` on the root element rewrite the font sizes, the
@@ -57,6 +260,12 @@ or glow.
 The palette, the scales and the size of each control follow the UI reference
 (the `remote-workbench` prototype). Where this file and the reference
 disagree, the reference wins and this file is brought in line with it.
+Keep explicit project decisions such as the field focus treatment above.
+Record the case and open decision before changing a conflicting baseline.
+For example, I11 asks for 4.5:1 on every surface, while the
+[contrast test](../apps/desktop/src/app/theme-contrast.test.ts#L110-L118)
+uses 3:1 for `--tm-dim`. Whether dim metadata needs the higher threshold
+remains open.
 
 Fonts are Geist (UI) and JetBrains Mono (code and terminal), bundled through
 fontsource, so the app never fetches a font.
@@ -100,7 +309,9 @@ after the components layer.
 `apps/desktop/src/design` holds the components new screens use, styled by
 `design/primitives.css` (classes `tm-*`, in the `components` layer). Import shared
 primitives from `@/design/index.ts` or their component modules. For example,
-`Textarea` comes from `@/design/Field.tsx`. Icons come from `@/design/icons.tsx`, the only
+[`Textarea`](../apps/desktop/src/design/Field.tsx#L58-L60) comes from
+`@/design/Field.tsx` only, as in [AddHostDialog](../apps/desktop/src/features/hosts/AddHostDialog.tsx#L1326).
+Icons come from `@/design/icons.tsx`, the only
 file that imports the icon package (`@phosphor-icons/react`, regular weight,
 16 px), enforced by oxlint and `primitives-rules.test.ts`.
 Vendor marks (agent CLIs, operating systems, Git forges) come only from
@@ -117,7 +328,7 @@ the theme. A system, CLI or forge without a mark keeps its generic icon.
 | `Select` | App-drawn listbox. Up and Down wrap, Home and End jump, Enter and Space pick, Escape closes without a change, letters type ahead, disabled options are skipped. |
 | `Menu`, `useMenu` | Right-click opens at the pointer; Shift+F10, the Menu key and a button open under the row. Arrows wrap. An unavailable item stays, shows its reason next to its hint, and the same button toggles the menu. A menu with no available item takes focus itself so Escape still closes it. A heading starts a named group up to the next heading or separator, and a `head` above the items describes the menu. With `focusDisabled` the arrows, Home and End stop on unavailable items too, starting on the first item, so each reason is read (24-R4). |
 | `TooltipLayer` | One per window, driven by `data-tip`, `data-reason`, `data-kbd` and the `aria-label` of an icon button. 350 ms on hover, at once on keyboard focus. Appends the reason of an unavailable control. The pointer can move onto the tooltip (150 ms grace) and Escape dismisses it and goes no further, so the first Escape in a dialog hides the tip and the second closes the dialog. |
-| `Button`, `IconButton` | `busy` shows the busy mark beside the unchanged text. `disabled` with a `reason` keeps the control (also `Select`, `Switch`, `Checkbox`, `Radio`) focusable with `aria-disabled`; the reason is the tooltip text and the control's `aria-describedby`, and stays out of its accessible name. `IconButton` requires `label`. |
+| `Button`, `IconButton` | See [unavailable actions](#button-disabled) and [busy buttons](#saving). `Select`, `Switch`, `Checkbox` and `Radio` also expose a disabled reason as a description and tooltip. |
 | `Field`, `TextInput`, `Textarea`, `Switch`, `Checkbox`, `Radio`, `RadioGroup`, `Pill`, `ToastProvider` | Label, hint and error wired by id; `role="switch"`; native checkbox and radio; status always in text; `role="status"` and `role="alert"` toasts. |
 
 On a coarse pointer the primitives use `--tm-touch-target` (40 px) for buttons, icon buttons, fields, selects, menu and option rows and choice rows, give the switch a 40 px hit area, and set field text to `--tm-touch-field-text` (16 px).
@@ -179,12 +390,10 @@ clamp the box 8 px inside the window (`design/position.ts`).
 - Avoid filters over the terminal. On Linux the webview often composites in
   software. Keep brightness changes local to the control being pressed or
   hovered.
-- A busy state may show a spinner: a mark of 16 px or less that rotates with
-  `transform` only, on a control outside the terminal surface, and only while
-  the work runs. It never sits over or inside a terminal pane. Under reduced
-  motion it stops and the control shows a static mark and its text. No other
-  animation repeats. A spinner beside a terminal under load must keep dropped
-  frames under 5% (`docs/benchmarks.md`).
+- The [busy mark](#saving) is the only repeating animation. It rotates with
+  `transform` only, measures at most 16 px and runs only while work is in
+  progress. A spinner beside a terminal under load must keep dropped frames
+  under 5% ([benchmarks](benchmarks.md)).
 - Terminal ligatures are off by default, so commands appear as the bytes that
   run. A setting that turns them on is part of the Terminal settings (#133).
 
