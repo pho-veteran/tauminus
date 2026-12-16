@@ -62,8 +62,13 @@ a screen reader and record its version, the browser and what it announced.
   to example and back. Open **Evidence** in the inspector for runnable
   cases. Match each source, caller and test to its inventory key.
   Distinguish the shared Button from the private PromptDialog Button. Check
-  Textarea in Field and the stated limits of caller discovery. Try an unknown
-  case and recover to search by keyboard.
+  the **Textarea** story (`#lab/textarea`) and match **Host notes** to
+  `design/Field.tsx#Textarea`. Review the limits of caller discovery. Open
+  an unknown case and use **Back to search**. For an empty result use
+  **Clear filters**. If the catalogue fails to load, choose **Retry** in
+  **Components**. Check that search regains focus and retains the query,
+  filters and applied changes.
+  Return to **Properties** to edit a runnable example.
 - [ ] **Upload.** Open **Unavailable action** and check that it starts in
   **Compare**. Tab to each Upload. Its name is “Upload” and its description is
   “Connect the host first”. Check the tooltip and zero actions after Enter,
@@ -77,7 +82,7 @@ a screen reader and record its version, the browser and what it announced.
   with OS reduced motion. Restore normal motion and set **Motion** to
   **Reduced** in the inspector for Right alone. Check that Left still turns.
 - [ ] **HostRow.** In **App Preview**, choose **Ten hosts**. With Home
-  selected under dev-box, press F6 to leave the terminal. Tab to
+  selected under **This computer**, press F6 to leave the terminal. Tab to
   This computer, then use Down to reach dev-box without changing the Home
   selection. Use Left to hide cloudops-copilot and Right to restore it. Open the
   menu with Shift+F10 and press Escape to return focus to dev-box. Verify Home
@@ -173,29 +178,31 @@ recapture unintended changes before closing.
 
 ## Desktop reader and contrast observations
 
-The follow-up to [#11](https://github.com/pho-veteran/tauminus/pull/11)
+The [integrated playground at 4319918e](https://github.com/pho-veteran/tauminus/tree/4319918e873060f5b685d2d55f5fc4896196b169)
+ran in e2e mode on loopback with its bundled catalogue. This keyboard run
 used Orca 48.6, AT-SPI 2.58.3 and Chromium 149.0.7827.53 on Alpine Linux.
-The gallery ran in e2e mode with a local copy of the catalogue, the bundled
-icon entry and loopback networking. The observations below come from
-Orca's speech log and the focused element after each keystroke.
+Each step recorded the focused element separately from Orca's speech output.
 
 | Path | Observed result |
 | --- | --- |
-| Upload | Tab from the heading reached Guide, Source, Test, Where used, Reset left and Upload. Both panes announced “Upload button grayed” and “Connect the host first”. |
-| Right pane | Space on Disabled, Shift+Tab and Enter announced “Actions 1” once. The left count stayed at zero. Shift+Tab and Enter kept focus on Reset right. The next Tab reached unavailable Upload. |
-| Saving | Orca read “Saving button grayed”. Down reached “Saving” for the adjacent Pill. Motion was checked visually and in Chromium tests. |
-| HostRow | F6 left Terminal input. Focus moved by Tab to This computer and by Down to dev-box. Home stayed selected. The speech log omitted intermediate rows. Left and Right announced “collapsed” and “expanded”. Shift+F10 announced “Actions for dev-box menu”. Escape returned to dev-box. |
+| Upload | From the heading, Tab reached Preview, Compare, Edit left, Reset left and Upload. The next three stops were Edit right, Reset right and Upload. Both buttons announced “Upload button grayed” and “Connect the host first”. |
+| Right pane | After the variants, Tab reached Properties, Evidence, Left, Right, Label, Size, Icon and Disabled. Space cleared Disabled. Shift+Tab back to the right Upload and Enter produced one “Actions 1” announcement. Left stayed at zero. |
+| Reset | Shift+Tab reached Reset right. Enter kept focus on Reset right, the counts returned to zero and Tab reached the unavailable Upload again. |
+| Saving | Orca read “Saving button grayed”. Down reached “Saving” for the adjacent Pill. The separate browser checks cover motion. |
+| HostRow | F6 reached Original from Terminal input. Tab reached This computer. Down moved through the expanded tree to dev-box, with Home still selected. Left and Right changed the row's expanded state. The speech log skipped intermediate rows. Shift+F10 announced “Actions for dev-box menu”. Escape restored focus and Orca read “dev-box”. |
 | Add host | Ctrl+Shift+O opened Quick connect. Four Tabs reached Name. After typing “Sample machine”, F6, Enter, Tab, Enter and F6 returned to the same input. Orca read “Name entry Sample machine”. |
 
-The reader run used an empty draft. The separate two-edit browser check
-above verifies style changes. This run used a virtual display with keyboard
-input. Native webviews, physical touch input and on-screen keyboards remain
-unverified.
+The reader run used an empty draft and a virtual display. A separate browser
+check verified the two radii together. Native webviews, physical touch input
+and on-screen keyboards remain unverified.
 
-In Chromium 159, the minimum measured contrast among the changed Lab controls
-was 4.58:1 on dark **Apply to app preview** during hover and press. Review
-the search and editor placeholders, empty **Reset draft** and the **F6**
-hint in both themes. Measure opacity and filters as well as token colours.
+In Chromium 159 at the same revision, the dark **Primary** variant selector
+measured 4.58:1 at rest, 4.20:1 on hover and 4.41:1 on press. The
+[Lab checks](../apps/desktop/e2e/design-lab.spec.ts) require the unfiltered
+text and background token pair and an underline for both **Primary** and
+**Apply to app preview** on hover and press. Verify the actual colors in
+both themes. Include placeholders, the empty draft, selected results and
+the **F6** hint. Account for opacity and filters on ancestors.
 
 The product still needs a separate I11 decision. Examples in the unchanged
 `ten-hosts` workspace include the light **Filter files** placeholder (3.82:1),

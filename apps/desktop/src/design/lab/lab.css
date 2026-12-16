@@ -817,7 +817,7 @@
 .lab-bar kbd {
   opacity: 1;
 }
-.lab-appearance .tm-btn-primary {
+:is(.lab-appearance, .lab-variants) .tm-btn-primary {
   filter: none;
 }
 .lab-appearance .tm-btn-primary[aria-disabled="true"] {
@@ -829,7 +829,9 @@
 .lab-appearance .tm-btn-primary[aria-disabled="true"] .tm-btn-text {
   opacity: 1;
 }
-.lab-appearance .tm-btn-primary:is(:hover, :active):not([aria-disabled="true"]) .tm-btn-text {
+:is(.lab-appearance, .lab-variants)
+  .tm-btn-primary:is(:hover, :active):not([aria-disabled="true"])
+  .tm-btn-text {
   line-height: 1.5;
   text-decoration: underline;
   text-underline-offset: 2px;

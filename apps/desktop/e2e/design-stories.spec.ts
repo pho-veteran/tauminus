@@ -2,12 +2,56 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { expect, test, type Page } from "@playwright/test";
+import inventory from "../design-catalogue/inventory.json" with { type: "json" };
 
+const fork = "https://github.com/pho-veteran/tauminus/blob/";
+const storyTest = fork + "feat/design-system-lab/apps/desktop/e2e/design-stories.spec.ts";
 const lab = "/design-gallery.html#lab/";
 const preview = (page: Page, side: "Left" | "Right" = "Right") =>
   page.getByTitle(side + " preview", { exact: true }).contentFrame();
 const disabled = (page: Page) => page.getByRole("checkbox", { name: "Disabled", exact: true });
 const label = (page: Page) => page.getByRole("textbox", { name: "Label", exact: true });
+
+test("Textarea links its Lab story and test while keeping the indexed source and review status", async ({
+  page,
+}) => {
+  await page.goto(lab + "button");
+  await page.getByRole("searchbox", { name: "Search components" }).fill("Textarea");
+  const result = page.getByRole("link", { name: "Textarea Playground design/Field.tsx" });
+  await expect(result).toHaveAccessibleDescription("Module / textarea / Test linked");
+  await result.click();
+  await expect(page).toHaveURL(lab + "textarea");
+  const panel = page.getByRole("complementary", { name: "Inspector" });
+  await panel.getByRole("button", { name: "Evidence" }).click();
+  await expect(panel.getByRole("link", { name: "Test", exact: true })).toHaveAttribute(
+    "href",
+    storyTest,
+  );
+  await expect(panel.getByRole("link", { name: "Source" })).toHaveAttribute(
+    "href",
+    fork + inventory.revision + "/apps/desktop/src/design/Field.tsx#L58",
+  );
+  await expect(panel.getByText("#lab/textarea", { exact: true })).toBeVisible();
+  await expect(panel).toContainText("unverified");
+  await expect(panel).toContainText("needs review");
+  await expect(panel).not.toContainText("No linked test");
+  await expect(panel).not.toContainText("No example route");
+});
+
+test("Pill links its story test only for the registered declaration", async ({ page }) => {
+  await page.goto(lab + "pill");
+  await page.getByRole("button", { name: "Evidence" }).click();
+  await expect(page.getByRole("link", { name: "Test", exact: true })).toHaveAttribute(
+    "href",
+    storyTest,
+  );
+  await page.getByRole("searchbox", { name: "Search components" }).fill("Pill");
+  const other = page.getByRole("link", { name: "Pill Module features/settings-dialog/parts.tsx" });
+  await expect(other).toHaveAccessibleDescription("No route / No linked test");
+  await other.click();
+  await expect(page.getByText("No example route", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Test", exact: true })).toHaveCount(0);
+});
 
 for (const [id, name] of [
   ["text-input", "Host address"],

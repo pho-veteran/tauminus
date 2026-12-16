@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import guides from "../design-catalogue/guides.json" with { type: "json" };
 import inventory from "../design-catalogue/inventory.json" with { type: "json" };
 
 const lab = "/design-gallery.html#lab";
@@ -565,11 +566,68 @@ test("a failed catalogue cannot route a typed search to an unrelated example", a
   await search.press("Enter");
   await expect(page).toHaveURL(lab + "/switch");
   await components(page).getByRole("button", { name: "Retry" }).click();
-  await expect(components(page).getByRole("button", { name: /All components/u })).toBeVisible();
-  await search.fill("Dialog");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("Dialog");
   await expect(components(page).getByRole("list", { name: "Results" })).toBeVisible();
   await search.press("Enter");
   await expect(page).toHaveURL(lab + "/dialog");
+});
+
+test("a record link recovers in place when the catalogue is unavailable", async ({ page }) => {
+  const url = lab + "/record/" + encodeURIComponent("features/ssh/PromptDialog.tsx#Button");
+  await page.route("**/design-catalogue/inventory.json", (route) => route.abort(), { times: 1 });
+  await page.goto(url);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Catalogue unavailable");
+  await expect(page.getByRole("alert")).toHaveCount(1);
+  const nav = components(page);
+  await nav.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Button");
+  await expect(nav.getByRole("searchbox")).toBeFocused();
+  await expect(page).toHaveURL(url);
+  await expect(page.getByRole("link", { name: "Source", exact: true })).toHaveAttribute(
+    "href",
+    /PromptDialog.tsx#L\d+$/u,
+  );
+});
+
+test("a phone can retry the catalogue from Components without losing the draft", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/design-catalogue/guides.json", (route) => route.abort(), { times: 1 });
+  await page.goto(lab + "/button");
+  const panel = inspector(page);
+  await choose(panel, "Button corner radius", "--tm-radius-sm");
+  await panel.getByRole("button", { name: "Apply to app preview" }).click();
+  await panel.getByRole("button", { name: "Evidence" }).click();
+  await expect(panel.getByRole("status")).toContainText("Choose Retry in Components");
+  await page.getByRole("button", { name: "Components", exact: true }).click();
+  const nav = components(page);
+  await nav.getByRole("searchbox").fill("Upload");
+  const retry = nav.getByRole("button", { name: "Retry" });
+  const button = inventory.records.find((row) => row.key === "design/Button.tsx#Button");
+  async function retryInvalid(name: string, json: unknown) {
+    await page.route("**/design-catalogue/" + name + ".json", (route) => route.fulfill({ json }), {
+      times: 1,
+    });
+    await retry.press("Enter");
+    await expect(nav.getByRole("searchbox")).toBeFocused();
+    await expect(nav.getByRole("alert")).toContainText("Could not load the catalogue");
+  }
+  await retryInvalid("inventory", { records: inventory.records });
+  await retryInvalid("inventory", { ...inventory, records: [{ ...button, callers: null }] });
+  await retryInvalid("guides", [{ ...guides[0], terms: {} }]);
+  await retry.press("Enter");
+  await expect(nav.getByRole("searchbox")).toBeFocused();
+  await expect(nav.getByRole("searchbox")).toHaveValue("Upload");
+  await expect(
+    nav.getByRole("link", { name: "Button Playground design/Button.tsx" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel.getByRole("link", { name: "Test", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Changes (1)" })).toBeVisible();
+  await panel.getByRole("button", { name: "Properties" }).click();
+  await expect(panel.getByLabel("Button corner radius")).toHaveText("--tm-radius-sm");
 });
 
 test("a short phone keeps Compare in sight when it gets keyboard focus", async ({ page }) => {
@@ -646,24 +704,29 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(await label.evaluate(placeholder)).toEqual(hint);
     expect(await reason.evaluate(placeholder)).toEqual(hint);
 
-    const apply = panel.getByRole("button", { name: "Apply to app preview" });
-    const caption = apply.getByText("Apply to app preview");
-    // Keep the pair verified by theme-contrast.test.ts intact through hover and press.
-    async function checkPrimary() {
-      await expect(apply).toHaveCSS("filter", "none");
-      await expect(apply).toHaveCSS("opacity", "1");
-      await expect(apply).toHaveCSS("background-color", primary);
-      await expect(caption).toHaveCSS("color", onPrimary);
-      await expect(caption).toHaveCSS("opacity", "1");
-      await expect(caption).toHaveCSS("text-decoration-line", "underline");
+    // Preserve the tested token pair on Lab controls without changing the example.
+    async function checkPrimary(button: Locator, name: string) {
+      const caption = button.getByText(name, { exact: true });
+      async function checkColors() {
+        await expect(button).toHaveCSS("filter", "none");
+        await expect(button).toHaveCSS("opacity", "1");
+        await expect(button).toHaveCSS("background-color", primary);
+        await expect(caption).toHaveCSS("color", onPrimary);
+        await expect(caption).toHaveCSS("opacity", "1");
+        await expect(caption).toHaveCSS("text-decoration-line", "underline");
+      }
+      await button.hover();
+      await checkColors();
+      await page.mouse.down();
+      await checkColors();
+      await page.mouse.up();
     }
+    const variants = page.getByRole("region", { name: "Button variants" });
+    await checkPrimary(variants.getByRole("button", { name: "Primary" }), "Primary");
+    const apply = panel.getByRole("button", { name: "Apply to app preview" });
     await expect(apply).toBeDisabled();
     await choose(panel, "Button corner radius", "--tm-radius-sm");
-    await apply.hover();
-    await checkPrimary();
-    await page.mouse.down();
-    await checkPrimary();
-    await page.mouse.up();
+    await checkPrimary(apply, "Apply to app preview");
 
     await page.getByRole("link", { name: "App Preview", exact: true }).click();
     const resume = page.getByRole("button", { name: "Return to workspace" });
