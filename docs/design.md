@@ -37,8 +37,10 @@ hand a proposal to another contributor.
 decision, steps to repeat and limits of the evidence. Use the
 [component inventory](design-inventory.md) to check imports and callers.
 Its [search boundary](design-inventory.md#search-boundary) explains why a
-dynamic lookup can need manual inspection. Source and Chromium observations
-below refer to `2fee09b9`. A source match alone cannot prove a state ran.
+dynamic lookup can need manual inspection. The inventory describes product
+declarations at `2fee09b9`. Test links follow this checkout. The Lab,
+gallery and workspace checks below ran in Chromium at `b7968c34`.
+A source match alone cannot prove a state ran.
 
 <a name="button-disabled"></a>
 
@@ -98,9 +100,11 @@ accessibility tree for name “Upload” and description “Connect the host fir
 The tooltip reads “Upload. Connect the host first”. Escape hides it and keeps
 focus. Enter, Space and click cannot activate Upload.
 
-**Evidence.** The [tooltip test](../apps/desktop/e2e/design-primitives.spec.ts#L155-L173)
+**Evidence.** The [keyboard test](../apps/desktop/e2e/design-primitives.spec.ts#L207-L229)
+checks Upload's name, description, focus and Escape. The
+[tooltip test](../apps/desktop/e2e/design-primitives.spec.ts#L231-L249)
 checks hover text on Upload and keyboard focus on More actions. The
-[Button test](../apps/desktop/src/design/Button.test.tsx#L77-L97) checks
+[Button test](../apps/desktop/src/design/Button.test.tsx#L98-L118) checks
 suppressed clicks and the description. The gallery has no transfer callback.
 The [compact transfer test](../apps/desktop/src/features/files/SftpPage.test.tsx#L1287-L1320)
 checks the source, destination and selection reasons. The running install
@@ -139,9 +143,9 @@ open Rendering and use the `prefers-reduced-motion` emulation.
    and unchanged text. Remove the attribute to restore motion.
 
 **Evidence.** The [motion rules](../apps/desktop/src/design/primitives.css#L66-L114)
-implement both switches. The [browser tests](../apps/desktop/e2e/design-primitives.spec.ts#L35-L69)
-exercise the media preference and a [separate test](../apps/desktop/e2e/design-primitives.spec.ts#L110-L118)
-sets the root attribute. The [Button tests](../apps/desktop/src/design/Button.test.tsx#L19-L108)
+implement both switches. The [browser tests](../apps/desktop/e2e/design-primitives.spec.ts#L35-L70)
+exercise the media preference and a [separate test](../apps/desktop/e2e/design-primitives.spec.ts#L111-L124)
+sets the root attribute. The [Button tests](../apps/desktop/src/design/Button.test.tsx#L20-L129)
 cover label, click suppression and a development warning inside a terminal.
 Keep the spinner outside and clear of every terminal pane. The gallery
 does not measure the [terminal frame budget](#layout-rules).
@@ -186,6 +190,11 @@ pnpm --filter @tauminus/desktop e2e e2e/tree-menus.spec.ts -g "mouse and keyboar
    dev-box**. Escape dismisses the menu and returns focus to **dev-box**.
    Right-click and **More actions for dev-box** open the same actions.
 
+At phone width, open **Hosts → More actions for dev-box**. Find **Add project…**
+in the sheet. Escape dismisses a visible tooltip first, then closes the sheet
+and returns focus to the actions button. See the
+[phone check](../apps/desktop/e2e/design-lab.spec.ts#L83-L106).
+
 **Evidence.** The menu test compares all four triggers and checks focus
 return. [Tree key handling](../apps/desktop/src/features/hosts/host-tree.ts#L480-L515)
 and [its tests](../apps/desktop/src/features/hosts/host-tree.test.ts#L268-L290)
@@ -212,7 +221,9 @@ pnpm --filter @tauminus/desktop e2e e2e/design-primitives.spec.ts e2e/tree-menus
 The catalogue check validates keys, case IDs, guide anchors and local links.
 To check against a separate inventory at the same revision, pass the path to
 `inventory.json` as the script's argument.
-Run the browser checks separately to confirm interactions.
+Run the browser checks separately to confirm interactions. Follow the
+[verification checklist](design-verification.md) to compare the release
+build and the four desktop and phone captures.
 
 ## Compare changes in the workspace
 

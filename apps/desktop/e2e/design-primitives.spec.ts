@@ -53,19 +53,20 @@ test("the busy spinner is the only repeating animation, turns by transform and i
   await expect(page.getByRole("button", { name: "Saving" })).toContainText("Saving");
 });
 
+async function expectStaticSaving(control: Locator) {
+  await expect(control.locator(".tm-spinner-arc")).toBeHidden();
+  await expect(control.locator(".tm-spinner-mark")).toBeVisible();
+  await expect(control).toHaveText("Saving");
+}
+
 test("under prefers-reduced-motion the spinner stops, a static mark shows and the text is the same", async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(GALLERY);
   expect(await repeating(page)).toEqual([]);
-  const button = page.getByRole("button", { name: "Saving" });
-  await expect(button.locator(".tm-spinner-arc")).toBeHidden();
-  await expect(button.locator(".tm-spinner-mark")).toBeVisible();
-  await expect(button).toContainText("Saving");
-  const pill = page.locator(".tm-pill-busy");
-  await expect(pill.locator(".tm-spinner-mark")).toBeVisible();
-  await expect(pill).toContainText("Saving");
+  await expectStaticSaving(page.getByRole("button", { name: "Saving" }));
+  await expectStaticSaving(page.locator(".tm-pill-busy"));
 });
 
 test("the benchmark measures a turning arc on a reduced-motion desktop", async ({ page }) => {
@@ -108,12 +109,18 @@ test("the benchmark measures a turning arc on a reduced-motion desktop", async (
 });
 
 test("data-motion=reduced does the same without the media query", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(GALLERY);
+  const button = page.getByRole("button", { name: "Saving" });
+  const pill = page.locator(".tm-pill-busy");
+  await expect(button).toHaveText("Saving");
+  await expect(pill).toHaveText("Saving");
+  await expect(button.locator(".tm-spinner-arc")).toBeVisible();
+  await expect(pill.locator(".tm-spinner-arc")).toBeVisible();
   await page.evaluate(() => document.documentElement.setAttribute("data-motion", "reduced"));
   expect(await repeating(page)).toEqual([]);
-  await expect(
-    page.getByRole("button", { name: "Saving" }).locator(".tm-spinner-mark"),
-  ).toBeVisible();
+  await expectStaticSaving(button);
+  await expectStaticSaving(pill);
 });
 
 for (const [size, width] of [
@@ -150,6 +157,75 @@ test("Dialog keeps focus, asks before discarding and returns focus to the opener
   await page.getByRole("button", { name: "Discard" }).click();
   await expect(dialogs(page).named()).toHaveCount(0);
   await expect(opener).toBeFocused();
+});
+
+for (const [width, height, compact] of [
+  [640, 560, false],
+  [639, 560, true],
+  [640, 559, true],
+] as const) {
+  test(`dirty Dialog at ${width} × ${height} keeps input and returns keyboard focus`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(GALLERY);
+    const opener = page.getByRole("button", { name: "Open md" });
+    await opener.press("Enter");
+    const dialog = dialogs(page).named("Dialog md");
+    await settled(dialog);
+    const container = await dialog.evaluate((el) => {
+      const scrim = el.parentElement!;
+      return { width: scrim.clientWidth, height: scrim.clientHeight };
+    });
+    expect(container).toEqual({ width, height });
+    const box = await dialog.boundingBox();
+    if (compact) expect(box).toEqual({ x: 0, y: 0, width, height });
+    else expect(box?.width).toBe(540);
+    const field = dialog.getByRole("textbox", { name: "Name" });
+    await expect(field).toBeFocused();
+    await page.keyboard.type("web-1");
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: compact ? "Back" : "Close" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Escape");
+    const keep = dialog.getByRole("button", { name: "Keep editing" });
+    await expect(keep).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("web-1");
+    await page.keyboard.press("Escape");
+    await expect(keep).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Discard" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialogs(page).named()).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  });
+}
+
+test("the gallery keeps Upload in the tab order and explains why it is disabled", async ({
+  page,
+}) => {
+  await page.goto(GALLERY);
+  const tabTo = async (name: string) => {
+    await page.keyboard.press("Tab");
+    const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toBeFocused();
+    return button;
+  };
+  await tabTo("Saving");
+  await tabTo("Plain");
+  await tabTo("Small");
+  const upload = await tabTo("Upload");
+  await expect(upload).toBeDisabled();
+  await expect(upload).toHaveAccessibleDescription("Connect the host first");
+  await expect(upload).toHaveCSS("outline-style", "solid");
+  await expect(page.getByRole("tooltip")).toHaveText("Upload. Connect the host first");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await expect(upload).toBeFocused();
+  await tabTo("More actions");
 });
 
 test("a tooltip waits 350 ms on hover, shows a disabled control's reason, and shows at once on focus", async ({
@@ -374,6 +450,9 @@ test("a long menu stays inside a short window and its last item is reachable by 
   });
   expect(visible).toBe(true);
   await inside();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(row).toBeFocused();
 });
 
 test("a five-option Select shows every row or scrolls to it with a coarse pointer", async ({

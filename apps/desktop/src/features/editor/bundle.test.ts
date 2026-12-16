@@ -8,8 +8,9 @@
 // of its own that the editor chunk loads with `import()` on first use. The
 // merge view that Compare shows loads with `import()` on the first Compare.
 
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 
@@ -234,24 +235,118 @@ test.each([
   },
 );
 
-// Both the editor budget and the capability inventory use the same production build.
-async function buildChunks(): Promise<Chunk[]> {
+async function buildFiles(root: string, configFile: string | false) {
   const result = await build({
-    root: desktop,
-    configFile: join(desktop, "vite.config.ts"),
+    root,
+    configFile,
     logLevel: "silent",
     build: { write: false },
   });
   const outputs = Array.isArray(result) ? result : [result];
-  return outputs
-    .flatMap((output) => ("output" in output ? output.output : []))
-    .filter((item): item is Chunk => item.type === "chunk");
+  return outputs.flatMap((output) => ("output" in output ? output.output : []));
 }
 
-let bundle: Promise<Chunk[]> | undefined;
-function productionChunks() {
-  return (bundle ??= buildChunks());
+// The editor, capabilities and Design Lab checks share one production build.
+let bundle: ReturnType<typeof buildFiles> | undefined;
+function productionFiles() {
+  return (bundle ??= buildFiles(desktop, join(desktop, "vite.config.ts")));
 }
+
+async function productionChunks() {
+  return (await productionFiles()).filter((item): item is Chunk => item.type === "chunk");
+}
+
+const DEV_ONLY =
+  /(?:^|\/)(?:design-gallery\.html\b|design-catalogue\/|e2e\/fixtures\/|src\/design\/(?:gallery\.|lab\/)|src\/ipc\/fake[.-])/u;
+
+function assertNoLab(files: Awaited<ReturnType<typeof buildFiles>>) {
+  for (const file of files) {
+    const sources =
+      file.type === "chunk"
+        ? [file.facadeModuleId ?? "", ...file.moduleIds]
+        : file.originalFileNames;
+    for (const path of [file.fileName, ...sources]) {
+      const id = normalizePath(path);
+      if (DEV_ONLY.test(id)) throw new Error(file.fileName + " includes " + id);
+    }
+    // A CSS @import can leave only a selector or custom property in product CSS.
+    if (file.type === "asset" && !/\.(?:html|css)$/u.test(file.fileName)) continue;
+    const text = file.type === "chunk" ? file.code : Buffer.from(file.source).toString();
+    const match =
+      /design-gallery\.html|#lab\b|--lab-[\w-]+|(?:tm-|data-)(?:design-)?lab\b[\w-]*/u.exec(text) ??
+      (file.fileName.endsWith(".css") && /\.(?:design-)?lab\b[\w-]*/u.exec(text));
+    if (match) throw new Error(file.fileName + " includes " + match[0]);
+  }
+}
+
+test("the desktop release excludes the gallery, Design Lab, fixtures and scoped styles", async () => {
+  const files = await productionFiles();
+  expect(files.some((file) => file.fileName === "index.html")).toBe(true);
+  expect(files.some((file) => file.fileName.endsWith(".css"))).toBe(true);
+  assertNoLab(files);
+}, 600_000);
+
+async function buildFixture(sources: Record<string, string>) {
+  const root = mkdtempSync(join(tmpdir(), "tauminus-bundle-"));
+  try {
+    for (const [path, source] of Object.entries(sources)) {
+      const file = join(root, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, source);
+    }
+    return await buildFiles(root, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const fixtureEntry = '<script type="module" src="./bridge.js"></script>';
+
+test.each([
+  ["src/design/lab/preset.js", "export const preset = 1"],
+  ["e2e/fixtures/data.js", "export const seed = 1"],
+  ["design-catalogue/guides.json", '[{"id":"saving"}]'],
+])("the release check names a lazy import of %s", async (path, source) => {
+  const files = await buildFixture({
+    "index.html": fixtureEntry,
+    "bridge.js": `window.load = () => import("./${path}")`,
+    [path]: source,
+  });
+  expect(files.some((file) => file.type === "chunk" && file.isDynamicEntry)).toBe(true);
+  expect(() => assertNoLab(files)).toThrow(path);
+});
+
+test("the release check names a Lab stylesheet imported through another module", async () => {
+  const files = await buildFixture({
+    "index.html": fixtureEntry,
+    "bridge.js": 'import "./src/design/lab/only.css"',
+    "src/design/lab/only.css": ".example { display: grid }",
+  });
+  expect(() => assertNoLab(files)).toThrow("src/design/lab/only.css");
+});
+
+test.each([
+  [".tm-lab-panel { display: grid }", "tm-lab-panel"],
+  [".tm-btn { border-radius: var(--lab-button-radius) }", "--lab-button-radius"],
+  [".tm-dialog { border-radius: var(--lab-dialog-radius) }", "--lab-dialog-radius"],
+])("the release check names the product CSS that absorbed %s", async (rule, marker) => {
+  const files = await buildFixture({
+    "index.html": fixtureEntry,
+    "bridge.js": 'import "./product.css"',
+    "product.css": '@import "./src/design/lab/preview.css"; .tm-btn { display: inline-flex }',
+    "src/design/lab/preview.css": rule,
+  });
+  const css = files.find((file) => file.fileName.endsWith(".css"));
+  if (!css) throw new Error("Missing emitted stylesheet");
+  expect(() => assertNoLab(files)).toThrow(`${css.fileName} includes ${marker}`);
+});
+
+test("the release check names HTML that links to the development gallery", async () => {
+  const files = await buildFixture({
+    "index.html": '<a href="/design-gallery.html">Gallery</a>',
+  });
+  expect(() => assertNoLab(files)).toThrow("index.html includes design-gallery.html");
+});
 
 test("the main capability grants exactly the commands used by the shipped desktop", async () => {
   const chunks = await productionChunks();

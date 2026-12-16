@@ -107,7 +107,7 @@ await test("missing anchors, files and invalid line ranges fail with the target"
     ["#tokens)", "#missing)", /#missing/u],
     ["SftpPage.tsx", "Missing.tsx", /Missing\.tsx/u],
     ["design-gallery.html)", "missing.html)", /missing\.html/u],
-    ["#L155-L173", "#L155-L90000", /#L155-L90000/u],
+    ["#L231-L249", "#L231-L90000", /#L231-L90000/u],
   ]) {
     assert.throws(() => checkGuides(guides, inventory, design.replace(before, after)), error);
   }
