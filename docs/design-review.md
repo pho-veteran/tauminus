@@ -103,16 +103,18 @@ for interaction.
 1. Choose **Edit right** above the pane. In **Properties**, set **Label**
    to “Upload selected project files”.
    Keep Secondary, Md, Disabled on, Busy off, the original reason and System
-   motion. Try Default then Compact in Light, then repeat in Dark. Tab to
-   the right button each time. Check label fit, focus, description and the
-   count after Enter, Space and a click.
+   motion. Try Default then Compact in Light, then repeat in Dark. For each
+   combination, click **Edit right** and press Tab twice, through **Reset right**
+   to the preview button. Check label fit, focus, description and the count
+   after Enter, Space and a click.
 2. Clear **Disabled** in the inspector and press Enter on the right button
    once. Expect counts of 0 left and 1 right. Choose **Reset right** without
    reloading. Compare both labels, reasons, settings and zero counts with
    the preset.
 3. If the Upload search is still active, choose **Clear filters**. Open
-   **Actions → Button** (`#lab/button`). Set **Button corner radius**
-   to `--tm-radius-sm`. Check the right button and choose **Apply to app preview**.
+   **Actions → Button** (`#lab/button`). It opens **Preview** with only the
+   Right pane visible. Set **Button corner radius** to `--tm-radius-sm`.
+   Check the button there and choose **Apply to app preview**.
    In the same tab, open **Dialog** (`#lab/dialog`). Set **Dialog corner radius**
    to `--tm-radius-xl`, then choose **Open dialog** in the preview. Inspect
    it, press Escape and apply the second choice. Reloading the page clears the draft.
@@ -120,12 +122,15 @@ for interaction.
    four agent panes. Look for Ubuntu on **dev-box**, Debian on **ci-runner-02**,
    Alpine Linux on **edge-ams-1**, macOS on **build-mac** and Raspberry Pi OS
    on **pi-lab**. Choose **Ten hosts** (`#lab/app/ten-hosts`). The same hosts
-   should keep their OS icons. On a phone, open **Hosts** to see the icons.
+   should keep their OS icons. On a phone, open **Hosts** first. Scroll
+   within the host list to see the remaining rows.
    Only the workspace reloads. Check **Changes (2)** and the **Home**
    selection under **This computer**. Open [Add host](../apps/desktop/src/features/hosts/AddHostDialog.tsx)
    and press Tab four times from **Quick connect** to **Name**. Type “Review box”.
    Tabbing past blank **Host name or IP** and **User name** fields can trigger
-   validation independently of the appearance settings.
+   validation independently of the appearance settings. Let the login lookup
+   finish before comparing the form. Its temporary key-file hint can disappear
+   even if you leave focus on Name.
    Press F6 to reach the toolbar. Check the outline on Original. Switch
    Original → Preview twice with the dialog open. Check computed radii
    against the [tokens](../apps/desktop/src/design/tokens.css) below.
@@ -204,19 +209,9 @@ missing step and repeat it. Share only anonymised findings and corrections.
 
 ## Walkthrough findings
 
-The first Upload walkthrough needed a prompt to find a production caller.
-The [entry point](../CONTRIBUTING.md) and handoff now request both uses.
-The [independent code review at 1af4c31a](https://github.com/pho-veteran/tauminus/pull/10)
-traced both reasons, the description and the blocked-click check without
-a hint or a file edit. A separate newcomer response is still pending.
-
-At 1440 × 900, [the earlier replay](https://github.com/pho-veteran/tauminus/pull/10)
-measured two 668 px panes. With the sidebar and inspector visible in the
-[redesigned Lab at 4319918e](https://github.com/pho-veteran/tauminus/tree/4319918e873060f5b685d2d55f5fc4896196b169),
-a reviewer measured 454 px on the left and 453 px on the right in Chromium 159.
-The longer label still fit on one line in both themes. Compact reduced the
-button height from 30 to 26 px with a fine pointer. The counts, reset and
-four radius pairs matched the steps above. Keep the current defaults until
-a separate comparison covers other callers and narrower widths.
+Record your observations before opening the [earlier reviews](https://github.com/pho-veteran/tauminus/pull/10).
+That record separates the independent source reading, browser replay and
+outstanding newcomer exercise. Use the [comparison images](https://github.com/pho-veteran/tauminus/blob/b4d0f7b3f6edf4ff9aee32005af91df14729b87d/docs/design-lab-evidence/lab-31e41120/README.md)
+to check the workspace and both appearance settings after the replay.
 
 [Design guide](design.md) · [Contributing](../CONTRIBUTING.md)
