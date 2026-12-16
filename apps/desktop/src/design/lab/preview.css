@@ -1,0 +1,16 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Tauminus contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/* Stay in the product layer so utility overrides and full-screen dialogs still win. */
+@layer components {
+  :root[style*="--lab-button-radius"] .tm-btn {
+    border-radius: var(--lab-button-radius);
+  }
+  @container dialog-viewport (width >= 640px) and (height >= 560px) {
+    :root[style*="--lab-dialog-radius"] .tm-dialog {
+      border-radius: var(--lab-dialog-radius);
+    }
+  }
+}
