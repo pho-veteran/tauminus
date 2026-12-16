@@ -43,11 +43,15 @@ does not change the pin.
 - `area` gives ownership. A feature module export stays feature-owned.
   `imports` lists module specifiers, with the design index first if available.
   `indexExports` and `moduleExports` give the actual exported names, including
-  aliases and `default`. Private records have no import.
+  aliases and `default`. Private records have no import. Only runtime paths
+  through re-exports count. A type-only star does not expose a component.
 - `callers` lists distinct repository paths with a resolved opening JSX tag,
   including the declaring file for local composition. It also includes the
   named exports selected by the lazy imports in [Root](../apps/desktop/src/app/Root.tsx#L96-L106).
-  `tests` lists JSX test consumers and specifically linked tests.
+  `tests` lists JSX test consumers and specifically linked tests. Reviewed
+  links must point to existing `.test.ts`, `.test.tsx`, `.spec.ts` or
+  `.spec.tsx` files under `src` or `e2e` in the desktop package. Output uses
+  repository-relative paths with forward slashes.
   An empty list means no match in this search.
 - `direct` means a gallery tag. `parent` means a component one JSX edge below a
   direct example. `parents` contains keys. Both use `/design-gallery.html`
@@ -60,8 +64,10 @@ does not change the pin.
   supplies a reason, while its Switch does not. Record actual interactions
   and test outcomes separately with the revision and environment.
   `needs review` flags missing examples and unresolved lookups. The keyed
-  notes hold task words and expected relationships. A conflicting expectation
-  reports the key and both values.
+  notes keep free-form search terms separate from evidence. Upload and
+  Saving must match the label and props together on the intended gallery
+  element. Scenario names must be keys in the [fixture registry](../apps/desktop/e2e/fixtures/scenarios.ts).
+  A conflicting expectation reports the key and both values.
 
 ## Search boundary
 
@@ -76,16 +82,19 @@ has its own declaration. Context objects, classes, hooks, types and constants
 are outside this rule.
 
 The gallery supplies examples only. The app entry supplies callers only.
-Test and spec files supply test paths only. Fixture and test helper directories,
-fixture files, test-support and loading-support modules, the icon adapter,
-`src/design/lab`, benchmarks and other source trees supply no declarations
-or callers. The scanner reads local source without importing application code.
+Test and spec files supply test paths only. The scanner skips fixture and
+benchmark directories and file suffixes (`fixture`, `fixtures`, `bench`,
+`benchmark` and `benchmarks`). Test helper directories, test-support and
+loading-support modules, the icon adapter, `src/design/lab` and other
+source trees supply no declarations or callers. The scanner reads local source without importing application code.
 The production entry has no dependency on this inventory.
 
-The search stops at dynamic selection, callbacks passed as values and arbitrary
-factories. See `review` for the seven computed icon lookups at this revision
-in Palette, AgentStatusIcon, TransferQueue, HostToolsDialog, FileIcon and
-PhoneTerminal (two). Follow each lookup table with the actual key before
+The scanner flags indexed and conditional component choices for review
+even when one candidate also has a direct example. A choice between two
+literal HTML tags needs no component lookup. The search stops at callbacks
+passed as values and arbitrary factories. See `review` for the seven
+computed icon lookups at this revision in Palette, AgentStatusIcon,
+TransferQueue, HostToolsDialog, FileIcon and PhoneTerminal (two). Follow each lookup table with the actual key before
 drawing a conclusion about usage.
 
 ## Counts at `2fee09b9`

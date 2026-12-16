@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
-  existsSync,
   globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   rmdirSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,10 +23,15 @@ const revision = "2fee09b95fa6ab90deaf20aa46d1ec21f00e113f";
 const gallery = "design/gallery.tsx";
 const index = "design/index.ts";
 const galleryTest = "e2e/design-primitives.spec.ts";
+const scenarios = "e2e/fixtures/scenarios.ts";
 const notes = {
   "design/Button.tsx#Button": {
     access: "index",
     kind: "direct",
+    gallery: [
+      { label: "Upload", props: { disabled: true, reason: "Connect the host first" } },
+      { label: "Saving", props: { busy: true } },
+    ],
     terms: ["Upload", "disabled"],
     test: galleryTest,
   },
@@ -35,6 +40,9 @@ const notes = {
     parents: ["design/Button.tsx#Button", "design/Pill.tsx#Pill"],
     terms: ["Saving", "busy"],
     test: galleryTest,
+  },
+  "design/Pill.tsx#Pill": {
+    gallery: [{ label: "Saving", props: { tone: "busy" } }],
   },
   "features/hosts/HostTree.tsx#HostRow": {
     access: "private",
@@ -48,16 +56,23 @@ const notes = {
 
 export function scan(desktop, reviewed) {
   // Explicit roots keep Frame.tsx and Rail.tsx alongside their .ts siblings.
-  const files = globSync("src/**/*.{ts,tsx}", { cwd: desktop, exclude: ["src/design/lab/**"] });
+  const files = globSync(["src/**/*.{ts,tsx}", scenarios], {
+    cwd: desktop,
+    exclude: ["src/design/lab/**"],
+    withFileTypes: true,
+  })
+    .filter((file) => file.isFile())
+    .map((file) => path.join(file.parentPath, file.name));
   const directory = mkdtempSync(path.join(tmpdir(), "tauminus-inventory-"));
   const config = path.join(directory, "tsconfig.json");
-  const api = new API({ cwd: desktop });
+  let api;
   try {
+    api = new API({ cwd: desktop });
     writeFileSync(
       config,
       JSON.stringify({
         extends: path.join(desktop, "tsconfig.json"),
-        files: files.map((file) => path.resolve(desktop, file)),
+        files,
         include: [],
       }),
     );
@@ -67,7 +82,7 @@ export function scan(desktop, reviewed) {
       reviewed,
     );
   } finally {
-    api.close();
+    api?.close();
     rmSync(config, { force: true });
     rmdirSync(directory);
   }
@@ -77,9 +92,9 @@ function role(file) {
   if (file === gallery) return "gallery";
   if (
     file === "design/icons.tsx" ||
-    /(^|\/)(lab|fixtures?|__fixtures__|__tests__|tests?|testing)\//u.test(file) ||
+    /(^|\/)(lab|bench|benchmarks?|fixtures?|__fixtures__|__tests__|tests?|testing)\//u.test(file) ||
     /(^|\/)(test-support|loading-support)\.tsx?$/u.test(file) ||
-    /\.fixture\.tsx?$/u.test(file)
+    /\.(fixtures?|bench|benchmarks?)\.tsx?$/u.test(file)
   )
     return undefined;
   if (!/^(design|features|app)\//u.test(file) && file !== "main.tsx") return undefined;
@@ -113,6 +128,51 @@ function declarations(statement, project) {
     const imported = binding?.kind === K.ImportSpecifier ? binding.propertyName?.text : undefined;
     return ["memo", "forwardRef", "lazy"].includes(imported ?? callee.name?.text ?? callee.text);
   });
+}
+
+function reviewedTest(desktop, key, test) {
+  const file = typeof test === "string" ? test.replaceAll("\\", "/") : "";
+  if (
+    !/^(src|e2e)\/.+\.(test|spec)\.tsx?$/u.test(file) ||
+    path.posix.normalize(file) !== file ||
+    !statSync(path.join(desktop, file), { throwIfNoEntry: false })?.isFile()
+  ) {
+    throw new Error(key + " invalid test file " + test);
+  }
+  return "apps/desktop/" + file;
+}
+
+function scenarioNames(source) {
+  const registry = source?.statements
+    .flatMap((s) => s.declarationList?.declarations ?? [])
+    .find((decl) => decl.name?.text === "SCENARIOS");
+  return registry?.initializer?.properties?.map((prop) => prop.name?.text).filter(Boolean) ?? [];
+}
+
+function galleryUse(node) {
+  const children = node.kind === K.JsxOpeningElement ? node.parent.children : [];
+  const label =
+    children.length === 1 && children[0].kind === K.JsxText ? children[0].text.trim() : undefined;
+  let props = {};
+  for (const attribute of node.attributes.properties) {
+    if (attribute.kind === K.JsxSpreadAttribute) {
+      // A later spread may override any explicit prop before it.
+      props = {};
+      continue;
+    }
+    const value = attribute.initializer?.expression ?? attribute.initializer;
+    props[attribute.name.text] =
+      value?.kind === K.StringLiteral ? value.text : !value || value.kind === K.TrueKeyword;
+  }
+  return { label, props };
+}
+
+function needsReview(init) {
+  while (init?.kind === K.ParenthesizedExpression || init?.kind === K.AsExpression)
+    init = init.expression;
+  if (init?.kind === K.ElementAccessExpression) return true;
+  if (init?.kind !== K.ConditionalExpression) return false;
+  return init.whenTrue.kind !== K.StringLiteral || init.whenFalse.kind !== K.StringLiteral;
 }
 
 function catalogue(project, desktop, reviewed) {
@@ -157,7 +217,7 @@ function catalogue(project, desktop, reviewed) {
           callers: new Set(),
           tests: new Set(),
           parents: new Set(),
-          direct: false,
+          gallery: [],
         };
         entries.set(key, entry);
         bySymbol.set(symbol.id, entry);
@@ -166,8 +226,8 @@ function catalogue(project, desktop, reviewed) {
     }
   }
 
-  function resolve(node) {
-    let symbol = target(symbolAt(node.name ?? node));
+  function resolve(binding) {
+    let symbol = target(binding);
     const seen = new Set();
     while (symbol && !bySymbol.has(symbol.id) && !seen.has(symbol.id)) {
       seen.add(symbol.id);
@@ -178,13 +238,30 @@ function catalogue(project, desktop, reviewed) {
     return { entry: bySymbol.get(symbol?.id), symbol };
   }
 
+  // TypeScript preserves the original symbol even across a type-only star.
+  function runtimeExports(source, seen = new Set()) {
+    if (seen.has(source)) return [];
+    seen.add(source);
+    const module = symbolAt(source);
+    if (!module) return [];
+    const values = checker.getPropertiesOfType(checker.getTypeAtLocation(source));
+    const local = module.getExports();
+    const stars = new Set();
+    for (const statement of source.statements) {
+      if (statement.kind !== K.ExportDeclaration || statement.exportClause || statement.isTypeOnly)
+        continue;
+      const from = symbolAt(statement.moduleSpecifier)?.valueDeclaration?.resolve(project);
+      if (from?.kind !== K.SourceFile) continue;
+      for (const value of runtimeExports(from, seen)) stars.add(value.id);
+    }
+    return values.filter((value) => local.has(value.escapedName) || stars.has(value.id));
+  }
+
   for (const { source, file, type } of modules) {
     const location = "apps/desktop/src/" + file;
     if (file === index || (type === "app" && file.endsWith(".tsx"))) {
-      for (const exported of checker.getExportsOfModule(symbolAt(source))) {
-        const decl = exported.declarations[0]?.resolve(project);
-        if (decl?.isTypeOnly || decl?.parent?.parent?.isTypeOnly) continue;
-        const entry = bySymbol.get(target(exported).id);
+      for (const exported of runtimeExports(source)) {
+        const { entry } = resolve(exported);
         if (entry?.file === file) entry.moduleExports.push(exported.name);
         if (entry && file === index) entry.indexExports.push(exported.name);
       }
@@ -208,25 +285,23 @@ function catalogue(project, desktop, reviewed) {
       ) {
         const member = node.parent.parent.parent;
         if (node.parent.kind === K.AwaitExpression && member.kind === K.PropertyAccessExpression) {
-          resolve(member).entry?.callers.add(location);
+          resolve(symbolAt(member.name)).entry?.callers.add(location);
         }
       }
       if (node.kind === K.JsxOpeningElement || node.kind === K.JsxSelfClosingElement) {
         const tag = node.tagName;
-        if (/^[A-Z]/u.test(tag.getText())) {
-          const { entry, symbol } = resolve(tag);
+        if (tag.kind === K.PropertyAccessExpression || /^[A-Z]/u.test(tag.getText())) {
+          const { entry, symbol } = resolve(symbolAt(tag.name ?? tag));
           if (entry) {
             if (type === "test") entry.tests.add(location);
-            else if (type === "gallery") entry.direct = true;
+            else if (type === "gallery") entry.gallery.push(galleryUse(node));
             else {
               entry.callers.add(location);
               if (owner) entry.parents.add(owner.key);
             }
           } else if (
             type !== "test" &&
-            (!symbol ||
-              symbol.valueDeclaration?.resolve(project)?.initializer?.kind ===
-                K.ElementAccessExpression)
+            (!symbol || needsReview(symbol.valueDeclaration?.resolve(project)?.initializer))
           ) {
             review.push(location + ":" + line(tag) + " <" + tag.getText() + "> needs review");
           }
@@ -241,20 +316,41 @@ function catalogue(project, desktop, reviewed) {
     if (!entries.has(key))
       throw new Error("orphan review for " + key + " — update the inventory notes");
   }
+  const routes = scenarioNames(program.getSourceFile(path.join(desktop, scenarios)));
   const areas = {};
   const records = [];
   for (const key of [...entries.keys()].toSorted(compare)) {
     const entry = entries.get(key);
     const { name, area, file, moduleExports, indexExports } = entry;
     const note = reviewed[key] ?? {};
+    for (const expected of note.gallery ?? []) {
+      const match = entry.gallery.some(
+        ({ label, props }) =>
+          label === expected.label &&
+          Object.entries(expected.props).every(([prop, value]) => props[prop] === value),
+      );
+      if (!match)
+        throw new Error(
+          key +
+            " gallery reviewed " +
+            JSON.stringify(expected) +
+            ", source " +
+            JSON.stringify(entry.gallery),
+        );
+    }
+    if (note.scenario !== undefined && (!note.scenario || !routes.includes(note.scenario))) {
+      throw new Error(
+        key + " scenario reviewed " + note.scenario + ", source " + JSON.stringify(routes),
+      );
+    }
     const imports = [];
     if (indexExports.length) imports.push("@/" + index);
     if (moduleExports.length) imports.push("@/" + file);
     const access = indexExports.length ? "index" : moduleExports.length ? "module" : "private";
     const parents = [...entry.parents]
-      .filter((id) => note.scenario || entries.get(id).direct)
+      .filter((id) => note.scenario || entries.get(id).gallery.length)
       .toSorted(compare);
-    const kind = entry.direct
+    const kind = entry.gallery.length
       ? "direct"
       : parents.length
         ? note.scenario
@@ -264,7 +360,7 @@ function catalogue(project, desktop, reviewed) {
     const example = {
       kind,
       route: kind === "unverified" ? null : (note.scenario ?? "/design-gallery.html"),
-      parents: entry.direct ? [] : parents,
+      parents: entry.gallery.length ? [] : parents,
     };
     for (const [field, value] of Object.entries({ access, ...example })) {
       if (field in note && !isDeepStrictEqual(note[field], value)) {
@@ -279,11 +375,7 @@ function catalogue(project, desktop, reviewed) {
         );
       }
     }
-    if (note.test) {
-      if (!existsSync(path.join(desktop, note.test)))
-        throw new Error(key + " missing test " + note.test);
-      entry.tests.add("apps/desktop/" + note.test);
-    }
+    if (note.test !== undefined) entry.tests.add(reviewedTest(desktop, key, note.test));
     records.push({
       key,
       name,

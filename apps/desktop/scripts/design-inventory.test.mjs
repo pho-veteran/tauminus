@@ -158,6 +158,7 @@ await test("tracks anonymous defaults, named lazy imports and scenario parents b
   );
   const key = "features/chat/Chat.tsx#Row";
   const parent = "features/chat/Chat.tsx#Chat";
+  write("e2e/fixtures/scenarios.ts", "export const SCENARIOS = { chat: {} };");
   const { records } = read({ [key]: { scenario: "chat", parents: [parent], access: "private" } });
   const byKey = Object.fromEntries(records.map((r) => [r.key, r]));
   assert.equal(records.length, 5);
@@ -167,4 +168,137 @@ await test("tracks anonymous defaults, named lazy imports and scenario parents b
   assert.deepEqual(byKey["features/chat/Inbox.tsx#default"].callers, [
     "apps/desktop/src/features/chat/Chat.tsx",
   ]);
+});
+
+await test("only runtime paths through star barrels expose components", (t) => {
+  const { write, read } = fixture(t);
+  write("src/design/Control.tsx", "export function Control() { return null; }");
+  write("src/design/Other.tsx", "export function Other() { return null; }");
+  write("src/design/types.ts", 'export type * from "./Control.tsx";');
+  write("src/design/barrel.ts", 'export * from "./types.ts"; export * from "./Other.tsx";');
+  write("src/design/index.ts", 'export type * from "./Control.tsx";');
+  assert.equal(read().records[0].access, "module");
+  write("src/design/index.ts", 'export * from "./barrel.ts";');
+  const [control, other] = read().records;
+  assert.deepEqual(control.indexExports, []);
+  assert.deepEqual(other.indexExports, ["Other"]);
+  write("src/design/index.ts", 'export { Control as Hidden } from "./barrel.ts";');
+  assert.equal(read().records[0].access, "module");
+});
+
+await test("a value alias keeps the original declaration, module and index names", (t) => {
+  const { write, read } = fixture(t);
+  write("src/design/Action.tsx", "function Original(){return null} export const Save = Original;");
+  write("src/design/index.ts", 'export { Save as Upload } from "./Action.tsx";');
+  write("src/design/gallery.tsx", 'import { Upload } from "./index.ts"; void <Upload />;');
+  const { records } = read();
+  assert.equal(records.length, 1);
+  assert.equal(records[0].key, "design/Action.tsx#Original");
+  assert.deepEqual(records[0].moduleExports, ["Save"]);
+  assert.deepEqual(records[0].indexExports, ["Upload"]);
+  assert.equal(records[0].example.kind, "direct");
+});
+
+await test("lowercase namespaces resolve and conditional choices remain visible for review", (t) => {
+  const { write, read } = fixture(t);
+  write("src/design/Pair.tsx", "export function X(){return null} export function Y(){return null}");
+  write("src/design/gallery.tsx", 'import * as ui from "./Pair.tsx"; void <ui.X />;');
+  write(
+    "src/app/Main.tsx",
+    [
+      'import * as ui from "../design/Pair.tsx";',
+      "export function Main({flag}: {flag: boolean}) {",
+      "  const Current = flag ? ui.X : ui.Y;",
+      '  const Region = flag ? "main" : "div";',
+      "  return <Region><ui.Y /><Current /></Region>;",
+      "}",
+    ].join("\n"),
+  );
+  const { records, review } = read();
+  const x = records.find((r) => r.key === "design/Pair.tsx#X");
+  const y = records.find((r) => r.key === "design/Pair.tsx#Y");
+  assert.equal(x.example.kind, "direct");
+  assert.deepEqual(x.callers, []);
+  assert.deepEqual(y.callers, ["apps/desktop/src/app/Main.tsx"]);
+  assert.deepEqual(review, ["apps/desktop/src/app/Main.tsx:5 <Current> needs review"]);
+});
+
+await test("reviewed gallery facts must appear together on the resolved component", (t) => {
+  const { write, read } = fixture(t);
+  const key = "design/Button.tsx#Button";
+  const notes = {
+    [key]: {
+      terms: ["free search words"],
+      gallery: [{ label: "Upload", props: { disabled: true, reason: "Connect first" } }],
+    },
+  };
+  write("src/design/Button.tsx", "export function Button() { return null; }");
+  const gallery = (jsx) =>
+    write("src/design/gallery.tsx", 'import { Button as Action } from "./Button.tsx"; void ' + jsx);
+  gallery('<Action disabled reason="Connect first"> Upload </Action>;');
+  assert.deepEqual(read(notes).records[0].terms, ["free search words"]);
+  gallery('<Action disabled={true} reason={"Connect first"}>Upload</Action>;');
+  assert.equal(read(notes).records[0].example.kind, "direct");
+  for (const jsx of [
+    '<Action disabled reason="Connect first">Save</Action>;',
+    "<Action>Upload</Action>;",
+    '<><Action disabled reason="Connect first">Save</Action><Action disabled>Upload</Action></>;',
+    '<Action disabled={false} reason="Connect first">Upload</Action>;',
+    '<Action disabled reason="Different">Upload</Action>;',
+    '<Action disabled reason="Connect first" {...props}>Upload</Action>;',
+    '<><Action disabled reason="Connect first" />Upload</>;',
+  ]) {
+    gallery(jsx);
+    assert.throws(() => read(notes), /Button\.tsx#Button.*gallery.*Upload.*source/u);
+  }
+});
+
+await test("a scenario must exist in the fixture registry", (t) => {
+  const { write, read } = fixture(t);
+  write(
+    "src/features/hosts/Tree.tsx",
+    "function Row(){return null} export function Tree(){return <Row />}",
+  );
+  write(
+    "e2e/fixtures/scenarios.ts",
+    'export const SCENARIOS = { "ten-hosts": { label: "not-a-real-fixture" } };',
+  );
+  const key = "features/hosts/Tree.tsx#Row";
+  assert.throws(
+    () => read({ [key]: { scenario: "not-a-real-fixture" } }),
+    /Tree\.tsx#Row.*not-a-real-fixture.*ten-hosts/u,
+  );
+});
+
+await test("only canonical test file paths survive reviewed links and helper files stay excluded", (t) => {
+  const { write, read } = fixture(t);
+  const key = "design/X.tsx#X";
+  write("src/design/X.tsx", "export function X(){return null}");
+  write("src/design/X.test.tsx", "export {};");
+  write("src/design/fake.test.tsx/file.ts", "export {};");
+  write("package.json", "{}");
+  for (const name of ["benchmarks/Bench", "bench/Bench", "Y.fixtures", "Y.bench", "Y.benchmark"]) {
+    write(
+      "src/design/" + name + ".tsx",
+      'import {X} from "./X.tsx"; export function Helper(){return <X />}',
+    );
+  }
+  const { records } = read({ [key]: { test: "src\\design\\X.test.tsx" } });
+  assert.deepEqual(
+    records.map((r) => r.key),
+    [key],
+  );
+  assert.deepEqual(records[0].callers, []);
+  assert.deepEqual(records[0].tests, ["apps/desktop/src/design/X.test.tsx"]);
+  for (const invalid of [
+    "src/design",
+    "src/design/fake.test.tsx",
+    "src/design/X.tsx",
+    "src/design/Missing.test.tsx",
+    "../desktop/package.json",
+    "src/design/../design/X.test.tsx",
+    "C:\\src\\design\\X.test.tsx",
+  ]) {
+    assert.throws(() => read({ [key]: { test: invalid } }), /X\.tsx#X.*test/u);
+  }
 });
