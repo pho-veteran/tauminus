@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { check, scan } from "./design-inventory.mjs";
 
 function fixture(t) {
@@ -301,4 +303,35 @@ await test("only canonical test file paths survive reviewed links and helper fil
   ]) {
     assert.throws(() => read({ [key]: { test: invalid } }), /X\.tsx#X.*test/u);
   }
+});
+
+await test("the CLI writes the inventory and rejects a stale --check without overwriting it", (t) => {
+  const { cwd, write } = fixture(t);
+  for (const file of [
+    "src/design/Button.tsx",
+    "src/design/Pill.tsx",
+    "src/design/index.ts",
+    "src/design/gallery.tsx",
+    "src/features/hosts/HostTree.tsx",
+    "src/features/hosts/HostTree.test.tsx",
+    "e2e/design-primitives.spec.ts",
+    "e2e/fixtures/scenarios.ts",
+  ]) {
+    write(file, readFileSync(new URL("../" + file, import.meta.url)));
+  }
+  const script = fileURLToPath(new URL("./design-inventory.mjs", import.meta.url));
+  const run = (...args) =>
+    spawnSync(process.execPath, [script, ...args], { cwd, encoding: "utf8" });
+  const generated = run();
+  assert.equal(generated.status, 0, generated.stderr);
+  assert.match(generated.stdout, /^\d+ components at [a-f0-9]{40}/u);
+  const file = "design-catalogue/inventory.json";
+  const inventory = JSON.parse(readFileSync(path.join(cwd, file), "utf8"));
+  inventory.records.push({ key: "design/Removed.tsx#Removed" });
+  const stale = JSON.stringify(inventory);
+  write(file, stale);
+  const checked = run("--check");
+  assert.equal(checked.status, 1, checked.stderr);
+  assert.match(checked.stderr, /stale key design\/Removed\.tsx#Removed/u);
+  assert.equal(readFileSync(path.join(cwd, file), "utf8"), stale);
 });

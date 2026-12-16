@@ -409,7 +409,7 @@ export function check(previous, current) {
   throw new Error(reason + " — run pnpm --filter @tauminus/desktop inventory");
 }
 
-if (import.meta.main) {
+if (process.argv[1] === import.meta.filename) {
   const file = "design-catalogue/inventory.json";
   const data = scan(process.cwd(), notes);
   if (process.argv.includes("--check")) {
