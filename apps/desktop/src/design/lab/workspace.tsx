@@ -25,7 +25,7 @@ function sampleStorage(): Storage {
   };
 }
 
-export function Instructions() {
+function Instructions() {
   return (
     <section className="lab-message">
       <h1>Start App Preview with sample data</h1>
