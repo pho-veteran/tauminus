@@ -35,10 +35,11 @@ pnpm --filter @tauminus/desktop e2e 'e2e/design-lab.*\.spec\.ts' --workers=3 --r
 pnpm --filter @tauminus/desktop build
 ```
 
-On the integrated candidate, record the exact DS-01 regeneration and freshness
-commands from the [design guide](design.md) and the Lab spec names that ran.
-Check that regenerating the inventory in a clean checkout leaves no unexpected
-diff. An empty test selection or a skipped capture gives no evidence.
+On the integrated candidate, follow the [inventory guide](design-inventory.md).
+Run `pnpm --filter @tauminus/desktop check:inventory` before regenerating with
+`pnpm --filter @tauminus/desktop inventory` so a rewrite cannot hide stale data.
+Check the diff in a clean checkout. Record both commands and the Lab spec names
+that ran. An empty test selection or a skipped capture gives no evidence.
 
 ### Walk the three cases
 
@@ -61,18 +62,21 @@ a screen reader and record its version, the browser and what it announced.
 - [ ] **Saving.** Check Button and Pill for the same text with a turning arc
   of at most 16 px. Check the static mark with OS reduced motion and again
   with the pane override alone.
-- [ ] **HostRow.** In the real `ten-hosts` tree, focus dev-box. Use Left to
-  hide cloudops-copilot, Right to restore it, Shift+F10 to open the menu and
-  Escape to return focus to dev-box. Check for off-origin requests and sockets
+- [ ] **HostRow.** In the real `ten-hosts` tree, keep Home selected and focus
+  dev-box. Use Left to hide cloudops-copilot and Right to restore it. Open the
+  menu with Shift+F10 and press Escape to return focus to dev-box. Verify Home
+  still has `aria-selected="true"`. Check for off-origin requests and sockets
   from startup through dismissal. Repeat through the HostRow link.
 
 ### Check App Preview separately
 
 - [ ] Apply Button `--tm-radius-sm` and Dialog `--tm-radius-xl` together.
-  Open `#lab/app/ten-hosts`, select a host, open Add host and type a sample label.
-  Switch Original / Preview twice. Compare computed radii to the token values
-  and check that the same dialog DOM node, input value, host selection and
-  app instance survive. Check keyboard focus on return to the app.
+  Open `#lab/app/ten-hosts`, leave Home selected, focus dev-box, then open
+  Add host and type `Sample machine` in Name. Press F6 to focus Original.
+  Activate Original, switch back to Preview and press F6 to return to Name.
+  Repeat the round trip. Compare computed radii to the token values and check
+  that the same dialog DOM node, input value, selected Home project and app
+  instance survive.
 - [ ] Return to editing, change one value, then remove just the Button edit.
   Confirm the Dialog edit remains. Clear the draft and check baseline styles.
   Reload and open a clean app with no draft or changed preferences. Check that
@@ -81,10 +85,14 @@ a screen reader and record its version, the browser and what it announced.
 
 ### Check the original UI and release
 
-- [ ] Open bare `/design-gallery.html`. Tab through Saving, Plain, Small, Upload
-  and More actions. Confirm the Upload reason and focus outline. On the long
+- [ ] Open bare `/design-gallery.html`. Tab through Saving, Plain, Small and
+  Upload. Confirm the Upload reason and focus outline. Escape dismisses the
+  tooltip and keeps focus on Upload. Tab moves to More actions. On the long
   menu, use Shift+F10, End and Escape. Action 20 must scroll into view and
   focus must return to the opener.
+- [ ] With OS reduced motion off, set `data-motion="reduced"` on the
+  document root. Both Button and Pill replace their arc with a static mark
+  and keep the exact label “Saving”.
 - [ ] Open md. Measure the [scrim](../apps/desktop/src/design/dialog-viewport.ts)
   by `clientWidth` and `clientHeight`. Expect a 540 px dialog with Close at
   640 × 560 and full size with Back at 639 × 560 and 640 × 559. At each size

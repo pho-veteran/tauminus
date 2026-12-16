@@ -28,8 +28,10 @@ for (const name of SCENARIO_NAMES) {
     await frame(page).ready();
     if (name === "ten-hosts") {
       const sidebar = frame(page);
+      const home = sidebar.project("Home");
       const host = sidebar.host("dev-box");
       const project = sidebar.project("cloudops-copilot");
+      await expect(home).toHaveAttribute("aria-selected", "true");
       await host.focus();
       await expect(project).toBeVisible();
       await page.keyboard.press("ArrowLeft");
@@ -45,6 +47,7 @@ for (const name of SCENARIO_NAMES) {
       await page.keyboard.press("Escape");
       await expect(menu).toHaveCount(0);
       await expect(host).toBeFocused();
+      await expect(home).toHaveAttribute("aria-selected", "true");
     }
     expect(foreign, SCENARIOS[name].label).toEqual([]);
   });

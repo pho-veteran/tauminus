@@ -53,19 +53,20 @@ test("the busy spinner is the only repeating animation, turns by transform and i
   await expect(page.getByRole("button", { name: "Saving" })).toContainText("Saving");
 });
 
+async function expectStaticSaving(control: Locator) {
+  await expect(control.locator(".tm-spinner-arc")).toBeHidden();
+  await expect(control.locator(".tm-spinner-mark")).toBeVisible();
+  await expect(control).toHaveText("Saving");
+}
+
 test("under prefers-reduced-motion the spinner stops, a static mark shows and the text is the same", async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(GALLERY);
   expect(await repeating(page)).toEqual([]);
-  const button = page.getByRole("button", { name: "Saving" });
-  await expect(button.locator(".tm-spinner-arc")).toBeHidden();
-  await expect(button.locator(".tm-spinner-mark")).toBeVisible();
-  await expect(button).toContainText("Saving");
-  const pill = page.locator(".tm-pill-busy");
-  await expect(pill.locator(".tm-spinner-mark")).toBeVisible();
-  await expect(pill).toContainText("Saving");
+  await expectStaticSaving(page.getByRole("button", { name: "Saving" }));
+  await expectStaticSaving(page.locator(".tm-pill-busy"));
 });
 
 test("the benchmark measures a turning arc on a reduced-motion desktop", async ({ page }) => {
@@ -108,12 +109,18 @@ test("the benchmark measures a turning arc on a reduced-motion desktop", async (
 });
 
 test("data-motion=reduced does the same without the media query", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(GALLERY);
+  const button = page.getByRole("button", { name: "Saving" });
+  const pill = page.locator(".tm-pill-busy");
+  await expect(button).toHaveText("Saving");
+  await expect(pill).toHaveText("Saving");
+  await expect(button.locator(".tm-spinner-arc")).toBeVisible();
+  await expect(pill.locator(".tm-spinner-arc")).toBeVisible();
   await page.evaluate(() => document.documentElement.setAttribute("data-motion", "reduced"));
   expect(await repeating(page)).toEqual([]);
-  await expect(
-    page.getByRole("button", { name: "Saving" }).locator(".tm-spinner-mark"),
-  ).toBeVisible();
+  await expectStaticSaving(button);
+  await expectStaticSaving(pill);
 });
 
 for (const [size, width] of [
@@ -215,6 +222,9 @@ test("the gallery keeps Upload in the tab order and explains why it is disabled"
   await expect(upload).toHaveAccessibleDescription("Connect the host first");
   await expect(upload).toHaveCSS("outline-style", "solid");
   await expect(page.getByRole("tooltip")).toHaveText("Upload. Connect the host first");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await expect(upload).toBeFocused();
   await tabTo("More actions");
 });
 
