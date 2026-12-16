@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { HOSTS, PROJECTS, TEN_HOSTS } from "../../e2e/fixtures/data.ts";
+import { FakeInventory } from "./fake-preflight.ts";
 import { fakeHosts } from "./fake-hosts.ts";
 import { fakeSeededProjects } from "./fake-seed.ts";
 
@@ -12,6 +13,32 @@ afterEach(() => {
 });
 
 describe("a seeded fake", () => {
+  it("keeps each sample OS on recheck without seeding unrelated capabilities or hosts", async () => {
+    const inventory = new FakeInventory();
+    inventory.seedSystem("ci", "Linux", "x86_64", "6.1", "debian");
+    inventory.seedSystem("mac", "Darwin", "arm64", "24.5.0", null);
+    const before = await inventory.get("ci");
+    expect(before.probes.map((p) => p.group)).toEqual(["os"]);
+    expect(before.tmuxControl.enabled).toBe(false);
+    expect((await inventory.get("other")).probes).toEqual([]);
+    inventory.failChecksWith = "offline";
+    await inventory.run("ci");
+    inventory.failChecksWith = undefined;
+    const refreshed = await inventory.run("ci");
+    expect(refreshed.probes[0]?.data[0]).toMatchObject({
+      name: "Linux",
+      distroId: "debian",
+      observedMs: inventory.now,
+    });
+    expect((await inventory.run("mac")).probes[0]?.data[0]).toMatchObject({
+      name: "Darwin",
+      path: "arm64",
+      distroId: null,
+    });
+    inventory.reset();
+    expect((await inventory.get("ci")).probes).toEqual([]);
+    expect((await inventory.run("ci")).probes[0]?.data[0]?.distroId).toBe("ubuntu");
+  });
   it("starts empty with no seed, as every spec expects", async () => {
     const view = await fakeHosts().list();
     expect(view.hosts).toEqual([]);

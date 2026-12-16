@@ -57,13 +57,15 @@ const capability = (enabled: boolean, reason: string | null): CapabilityView => 
   reason,
 });
 
-function foundProbes(host: string | null, now: number): ProbeView[] {
+function foundProbes(host: string | null, now: number, system?: DiscoveryView): ProbeView[] {
   const shells =
     host === null
       ? FAKE_LOCAL_SHELLS.map((s) => fact(s.name, s.path, `${s.name} 5`, "unknown", s.default))
       : REMOTE_SHELLS.map((s, i) => fact(s.name, s.path, `${s.name} 5`, "unknown", i === 0));
   return [
-    probe("os", "found", now, [{ ...fact("Linux", "x86_64", "6.12"), distroId: "ubuntu" }]),
+    probe("os", "found", now, [
+      system ?? { ...fact("Linux", "x86_64", "6.12"), distroId: "ubuntu" },
+    ]),
     probe("shells", "found", now, shells),
     probe("access", "found", now, [fact("dev", "1000", null)]),
     probe("claude", "notFound", now, [], "not installed"),
@@ -92,6 +94,18 @@ export class FakeInventory implements PreflightClient {
     this.#hosts.clear();
     this.launches.length = 0;
     this.failChecksWith = undefined;
+  }
+
+  /** A previous OS check, without inventing successful checks for shells or tools. */
+  seedSystem(
+    host: string,
+    name: string,
+    arch: string,
+    release: string,
+    distroId: string | null,
+  ): void {
+    const os = { ...fact(name, arch, release), distroId };
+    this.#hosts.set(host, { probes: [probe("os", "found", this.now, [os])], defaultShell: null });
   }
 
   #view(host: string | null): InventoryView {
@@ -141,7 +155,8 @@ export class FakeInventory implements PreflightClient {
       this.#hosts.set(host, { probes, defaultShell: before?.defaultShell ?? null });
       return Promise.resolve(this.#view(host));
     }
-    const probes = foundProbes(host, this.now);
+    const system = before?.probes.find((p) => p.group === "os")?.data[0];
+    const probes = foundProbes(host, this.now, system);
     const kept = before?.defaultShell;
     const stillThere = probes.find((p) => p.group === "shells")?.data.some((d) => d.path === kept);
     this.#hosts.set(host, { probes, defaultShell: stillThere ? (kept ?? null) : null });

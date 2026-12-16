@@ -249,13 +249,17 @@ export function Catalogue({
       aria-label="Components"
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing || !["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return;
+        if (showResults && !catalogue) return;
         const links = Array.from(
           e.currentTarget.querySelectorAll<HTMLAnchorElement>(".lab-list a"),
         );
         const i = links.findIndex((link) => link === e.target);
         if (e.target !== input.current && i < 0) return;
         if (e.key === "Enter") {
-          if (e.target === input.current && results.length > 0) links[0]?.click();
+          if (e.target === input.current && results.length > 0) {
+            e.preventDefault();
+            links[0]?.click();
+          }
           return;
         }
         e.preventDefault();
@@ -348,7 +352,7 @@ export function Catalogue({
               })}
             </ul>
           </>
-        ) : (
+        ) : showResults && catalogue === undefined ? null : (
           ["Actions", "Inputs", "Feedback", "Scenarios"].map((group) => (
             <section key={group}>
               <h3>{group}</h3>

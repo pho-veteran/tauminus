@@ -345,9 +345,13 @@ test("the inspector keeps state, actions, display and reset scoped to each previ
   await expect(count(right)).toMatchAriaSnapshot('- status "Actions": "1"');
   const body = right.locator("body");
   const fitWidth = await body.evaluate((el) => getComputedStyle(el).width);
+  // Activate in the same turn as the inspector change, before Playwright can yield to a render.
+  await upload(right).evaluate((button: HTMLButtonElement) => {
+    window.parent.document.addEventListener("change", () => button.click(), { once: true });
+  });
   await panel.getByLabel("Busy", { exact: true }).check();
-  await upload(right).press("Enter");
   await expect(upload(right)).toHaveAttribute("aria-busy", "true");
+  await upload(right).press("Enter");
   await expect(count(right)).toHaveText("Actions 1");
   const label = "A long button label ".repeat(8);
   const input = panel.getByLabel("Label", { exact: true });
@@ -426,6 +430,14 @@ test("Saving respects both pane and system motion through Button and Pill", asyn
 test("keyboard lookup respects text fields and exposes evidence before opening a match", async ({
   page,
 }) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/design-catalogue/inventory.json", async (route) => {
+    await pending;
+    await route.continue();
+  });
   await page.goto(lab + "/button");
   const label = inspector(page).getByLabel("Label", { exact: true });
   await label.fill("server");
@@ -435,17 +447,44 @@ test("keyboard lookup respects text fields and exposes evidence before opening a
   const search = components(page).getByRole("searchbox");
   await expect(search).toBeFocused();
   await search.fill("button");
-  await search.press("ArrowDown");
+  await expect(components(page).getByRole("status")).toContainText("Loading catalogue");
+  await page.keyboard.press("ArrowDown");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(search).toBeFocused();
+  await expect(components(page).getByRole("link")).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(components(page).locator(":focus")).toHaveCount(0);
+  await search.focus();
+  release();
   const result = components(page).getByRole("link", {
     name: "Button Playground design/Button.tsx",
     exact: true,
   });
+  await expect(result).toBeVisible();
+  await expect(search).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(result).toBeFocused();
   await expect(result).toHaveAccessibleDescription("Index / button-disabled / Test linked");
   await result.press("ArrowUp");
   await expect(search).toBeFocused();
   await search.press("Enter");
   await expect(page).toHaveURL(lab + "/button-disabled");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});
+
+test("Enter in mobile search opens the first result and closes Components", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(lab);
+  const menu = page.getByRole("button", { name: "Components", exact: true });
+  await menu.click();
+  const search = components(page).getByRole("searchbox");
+  await search.fill("Dialog");
+  await expect(components(page).getByRole("link").first()).toHaveAttribute("href", "#lab/dialog");
+  await search.press("Enter");
+  await expect(page).toHaveURL(lab + "/dialog");
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 });
 

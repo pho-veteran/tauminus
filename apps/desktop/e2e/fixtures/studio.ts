@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Tauminus contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { fakeHostLinks, setFakeLink } from "../../src/ipc/fake-host-links.ts";
+import { fakeInventory } from "../../src/ipc/fake-preflight.ts";
 import { fakeLayout } from "../../src/ipc/fake-layout.ts";
 import { fakeSeededProjects, type Seed } from "../../src/ipc/fake-seed.ts";
 import { fakeWorkspace } from "../../src/ipc/fake-workspace.ts";
@@ -14,7 +16,23 @@ const file = (project: string, name: string, text: string) => ({
   bytes: [...new TextEncoder().encode(text + "\n")],
 });
 
-export async function prepareStudio(): Promise<void> {
+export async function preparePreview(studio: boolean): Promise<void> {
+  if (!TEN_HOSTS?.hosts.some((host) => host.id === "dev-box"))
+    throw new Error("Missing sample hosts");
+  fakeInventory.now = Date.now();
+  for (const id of ["dev-box", "gpu-lab", "staging"])
+    fakeInventory.seedSystem(id, "Linux", "x86_64", "6.8", "ubuntu");
+  for (const id of ["ci-runner-02", "db-replica", "prod-web"])
+    fakeInventory.seedSystem(id, "Linux", "x86_64", "6.1", "debian");
+  fakeInventory.seedSystem("edge-ams-1", "Linux", "x86_64", "6.12", "alpine");
+  fakeInventory.seedSystem("build-mac", "Darwin", "arm64", "24.5.0", null);
+  fakeInventory.seedSystem("pi-lab", "Linux", "aarch64", "6.6", "raspbian");
+  if (!studio) {
+    globalThis.tauminusSeed = TEN_HOSTS;
+    return;
+  }
+  fakeInventory.seedSystem("docs-preview", "Linux", "x86_64", "6.12", "alpine");
+
   const runtimes: NonNullable<Seed["runtimes"]> = {};
   const seed: Seed = {
     ...TEN_HOSTS,
@@ -30,6 +48,8 @@ export async function prepareStudio(): Promise<void> {
     runtimes,
   };
   globalThis.tauminusSeed = seed;
+  globalThis.tauminusLink = { runtime: { kind: "running", version: "3.4" }, runtimes: ["tmux"] };
+  for (const { id } of TEN_HOSTS.hosts) setFakeLink(id, { kind: "connected" });
   const client = await fakeSeededProjects();
   const projects = await client.list();
   function project(host: string, name: string) {
@@ -257,6 +277,11 @@ export async function prepareStudio(): Promise<void> {
       ansi(34, "Generating type declarations..."),
     ],
     "claude-code",
+  );
+  await Promise.all(
+    Object.keys(runtimes).map((id) =>
+      fakeHostLinks.reconnect(id, async () => ({ kind: "cancel" })),
+    ),
   );
   await fakeWorkspace({ storage: sessionStorage }).save({
     tabs: [

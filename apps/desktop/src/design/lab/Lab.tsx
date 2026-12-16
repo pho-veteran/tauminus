@@ -268,7 +268,8 @@ export function mountLab(root: HTMLElement) {
       html.dataset["density"] = settings.density;
       view.render(<Example key={version} id={example.id} settings={settings} />);
     };
-    window.addEventListener("lab-update", render);
+    // Commit inspector changes before the next activation can reach a stale button.
+    window.addEventListener("lab-update", () => flushSync(render));
     window.addEventListener("lab-reset", () => {
       version++;
       flushSync(render);
