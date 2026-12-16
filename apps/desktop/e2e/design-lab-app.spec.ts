@@ -208,6 +208,8 @@ test("a reload and a normal workspace launch cannot inherit the Lab draft", asyn
   await page.goto("/");
   const sidebar = frame(page);
   await sidebar.ready();
+  const devBox = page.getByRole("treeitem", { name: "dev-box", exact: true });
+  await expect(devBox.locator("[data-os]")).toHaveAttribute("data-os", "");
   await sidebar.addHostButton.click();
   await radii(sidebar.addHostDialog, "--tm-radius", "--tm-radius-lg");
   await expect(page.getByRole("button", { name: "Reset draft" })).toHaveCount(0);

@@ -106,7 +106,10 @@ for interaction.
    to `--tm-radius-xl`, then choose **Open dialog** in the preview. Inspect
    it, press Escape and apply the second choice. Reloading the page clears the draft.
 4. Open **App Preview** (`#lab/app/studio`). Check that **Studio** shows
-   the seeded agent workspace. Choose **Ten hosts** (`#lab/app/ten-hosts`).
+   four agent panes. Look for Ubuntu on **dev-box**, Debian on **ci-runner-02**,
+   Alpine Linux on **edge-ams-1**, macOS on **build-mac** and Raspberry Pi OS
+   on **pi-lab**. Choose **Ten hosts** (`#lab/app/ten-hosts`). The same hosts
+   should keep their OS icons. On a phone, open **Hosts** to see the icons.
    Only the workspace reloads. Check **Changes (2)** and the **Home**
    selection under **This computer**. Open [Add host](../apps/desktop/src/features/hosts/AddHostDialog.tsx)
    and move from Quick connect to Name. Type “Review box” there.

@@ -54,13 +54,8 @@ export async function mountWorkspace(root: HTMLElement) {
     for (const name of ["localStorage", "sessionStorage"]) {
       Object.defineProperty(window, name, { value: sampleStorage() });
     }
-    const { TEN_HOSTS } = await import("../../../e2e/fixtures/data.ts");
-    if (!TEN_HOSTS?.hosts.some((host) => host.id === "dev-box"))
-      throw new Error("Missing sample hosts");
-    if (location.hash === "#preview/studio") {
-      const { prepareStudio } = await import("../../../e2e/fixtures/studio.ts");
-      await prepareStudio();
-    } else globalThis.tauminusSeed = TEN_HOSTS;
+    const { preparePreview } = await import("../../../e2e/fixtures/studio.ts");
+    await preparePreview(location.hash === "#preview/studio");
     await import("../../main.tsx");
   } catch {
     createRoot(root).render(

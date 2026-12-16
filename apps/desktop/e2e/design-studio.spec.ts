@@ -71,6 +71,30 @@ test("Studio restores four agent terminals and keeps the selected tab across com
   expect(unexpected).toEqual([]);
 });
 
+test("Studio and Ten hosts show the operating system of each sample host", async ({ page }) => {
+  const app = await openStudio(page);
+  const hosts = app.getByRole("tree", { name: "Hosts and projects" });
+  const mark = (host: string, name: string) =>
+    hosts
+      .getByRole("treeitem", { name: host, exact: true })
+      .getByRole("img", { name, exact: true });
+  await expect(mark("This computer", "Windows")).toBeVisible();
+  await expect(mark("build-mac", "macOS")).toBeVisible();
+  await expect(mark("ci-runner-02", "Debian")).toBeVisible();
+  await expect(mark("dev-box", "Ubuntu")).toBeVisible();
+  await expect(mark("docs-preview", "Alpine Linux")).toBeVisible();
+  await expect(mark("pi-lab", "Raspberry Pi OS")).toBeVisible();
+  await expect(hosts.locator('[data-status="connected"][data-tip*="Running 3.4"]')).toHaveCount(3);
+  await expect(hosts).not.toContainText("Check failed");
+  await expect(
+    hosts.getByRole("treeitem", { name: "pi-lab" }).locator('[data-status="connected"]'),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Ten hosts", exact: true }).click();
+  await expect(hosts.locator('[role="treeitem"][aria-level="1"]')).toHaveCount(10);
+  await expect(mark("dev-box", "Ubuntu")).toBeVisible();
+  await expect(mark("ci-runner-02", "Debian")).toBeVisible();
+});
+
 test("Studio opens each single-pane agent without a missing-pane warning", async ({ page }) => {
   const app = await openStudio(page);
   const warning = app.getByText("The agent's pane could not be found in the open session");
@@ -139,5 +163,10 @@ test("Studio on a phone navigates between a live agent, its files and hosts", as
   await app.getByRole("button", { name: "Files", exact: true }).click();
   await expect(app.locator('[data-file-path="metrics.json"]')).toBeVisible();
   await nav.getByRole("button", { name: "Hosts" }).click();
-  await expect(app.getByRole("region", { name: "ci-runner-02" })).toBeVisible();
+  await expect(
+    app.getByRole("region", { name: "ci-runner-02" }).getByRole("img", { name: "Debian" }),
+  ).toBeVisible();
+  await expect(
+    app.getByRole("region", { name: "dev-box" }).getByRole("img", { name: "Ubuntu" }),
+  ).toBeVisible();
 });
