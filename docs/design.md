@@ -30,6 +30,8 @@ to search by task, name or path. The live links below use the default port
 1420. If you chose another port, use the printed origin with the same path.
 The [browser harness](../apps/desktop/e2e/README.md) supplies sample data.
 A plain visit to `/` does not load that fixture.
+Use the [UI review workflow](design-review.md) to record a comparison or
+hand a proposal to another contributor.
 
 **Reading a guide.** Each case gives the task, declaration key, caller's
 decision, steps to repeat and limits of the evidence. Use the
