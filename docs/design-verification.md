@@ -1,0 +1,152 @@
+# Verify Design Lab and desktop parity
+
+Use this checklist for [DS-05](https://github.com/pho-veteran/tauminus/issues/6).
+Copy the [review matrix](#review-matrix) into the closing review for
+[the epic](https://github.com/pho-veteran/tauminus/issues/1). Keep it open while a
+required demonstration is missing, a check fails or a difference remains unexplained.
+
+Use [23-R1, 23-R11 and I9](plan/requirements.md) for device layouts, touch and
+keyboard visibility. Check 24-R1 through 24-R4 for keyboard access, dialog
+focus, names, non-colour status cues and unavailable actions. Check I11 against
+the measured token contrasts below.
+
+## Record the run
+
+- [ ] Record the previous product SHA, candidate SHA and clean status with
+  `git rev-parse HEAD` and `git status --short` in each checkout. The original
+  reference is `2fee09b95fa6ab90deaf20aa46d1ec21f00e113f`. If unrelated work
+  landed, compare against the candidate's immediate base too and explain the drift.
+- [ ] Use the same OS, browser build, fonts, zoom, device scale and motion
+  preference for both runs. Record them with the seed, viewport, theme, density,
+  commands and results. Follow [setup](../CONTRIBUTING.md#build-and-run) in each
+  checkout. Run the commands below from the repository root in PowerShell.
+- [ ] Use the [browser harness](../apps/desktop/e2e/README.md) with synthetic
+  data only. Keep retries at zero. Stop any previous server on the selected port
+  before switching revisions so Playwright starts the right checkout.
+
+## Run the checks
+
+```powershell
+$env:TAUMINUS_E2E_PORT = '15326'
+pnpm --filter @tauminus/desktop test:exports
+pnpm --filter @tauminus/desktop test
+pnpm --filter @tauminus/desktop e2e e2e/design-primitives.spec.ts e2e/tree-menus.spec.ts e2e/scenarios.spec.ts --workers=3 --retries=0
+pnpm --filter @tauminus/desktop e2e 'e2e/design-lab.*\.spec\.ts' --workers=3 --retries=0
+pnpm --filter @tauminus/desktop build
+```
+
+On the integrated candidate, record the exact DS-01 regeneration and freshness
+commands from the [design guide](design.md) and the Lab spec names that ran.
+Check that regenerating the inventory in a clean checkout leaves no unexpected
+diff. An empty test selection or a skipped capture gives no evidence.
+
+### Walk the three cases
+
+Start `pnpm --filter @tauminus/desktop dev:e2e --port 15326` and open
+`/design-gallery.html#lab`. Record keyboard order, visible focus, names,
+descriptions and the focus target after each reset. Repeat the main path with
+a screen reader and record its version, the browser and what it announced.
+
+- [ ] **Lookup.** Follow `button-disabled`, `saving` and `host-row` from guide
+  to example and back. Match each source, caller and test to its inventory key.
+  Distinguish the shared Button from the private PromptDialog Button. Check
+  Textarea in Field and the stated limits of caller discovery. Try an unknown
+  case and recover to search by keyboard.
+- [ ] **Upload.** Tab to each Upload. Its name is “Upload” and its description is
+  “Connect the host first”. Check the tooltip and zero actions after Enter,
+  Space and a pointer attempt. Enable the right side and activate once. Expect
+  right 1, left 0. Repeated activation while busy keeps the count. Change both
+  panes independently, including width, theme and density. Reset one, verify
+  the other survives, then reset both and compare with a fresh load.
+- [ ] **Saving.** Check Button and Pill for the same text with a turning arc
+  of at most 16 px. Check the static mark with OS reduced motion and again
+  with the pane override alone.
+- [ ] **HostRow.** In the real `ten-hosts` tree, focus dev-box. Use Left to
+  hide cloudops-copilot, Right to restore it, Shift+F10 to open the menu and
+  Escape to return focus to dev-box. Check for off-origin requests and sockets
+  from startup through dismissal. Repeat through the HostRow link.
+
+### Check App Preview separately
+
+- [ ] Apply Button `--tm-radius-sm` and Dialog `--tm-radius-xl` together.
+  Open `#lab/app/ten-hosts`, select a host, open Add host and type a sample label.
+  Switch Original / Preview twice. Compare computed radii to the token values
+  and check that the same dialog DOM node, input value, host selection and
+  app instance survive. Check keyboard focus on return to the app.
+- [ ] Return to editing, change one value, then remove just the Button edit.
+  Confirm the Dialog edit remains. Clear the draft and check baseline styles.
+  Reload and open a clean app with no draft or changed preferences. Check that
+  no native client, real host or off-origin service was used. Keep preview
+  screenshots separate from the product pairs.
+
+### Check the original UI and release
+
+- [ ] Open bare `/design-gallery.html`. Tab through Saving, Plain, Small, Upload
+  and More actions. Confirm the Upload reason and focus outline. On the long
+  menu, use Shift+F10, End and Escape. Action 20 must scroll into view and
+  focus must return to the opener.
+- [ ] Open md. Measure the [scrim](../apps/desktop/src/design/dialog-viewport.ts)
+  by `clientWidth` and `clientHeight`. Expect a 540 px dialog with Close at
+  640 × 560 and full size with Back at 639 × 560 and 640 × 559. At each size
+  type `web-1`, check Tab wraps, press Escape and activate Keep editing.
+  Check text and focus, then Escape, Tab and Discard. Focus returns to Open md.
+- [ ] Repeat at phone width and in landscape. Check keyboard access without
+  hover, 40 px coarse targets, visible fields and reachable actions with the
+  software keyboard. Record device, native webview and input methods actually
+  exercised. Mark any limits of desktop Chromium emulation.
+- [ ] Compare I11 in [requirements](plan/requirements.md) with the
+  [guide](design.md#tokens) and [contrast tests](../apps/desktop/src/app/theme-contrast.test.ts).
+  I11 says 4.5:1 for text on every surface. On background, rail, pane and
+  elevated surfaces the tests require 7:1 for `--tm-text`, 4.5:1 for
+  `--tm-text2` and `--tm-muted`, and the guide's 3:1 exception for
+  `--tm-dim` (disabled text and meta lines). Record the owner's disposition
+  of the discrepancy. Preserve the thresholds.
+- [ ] Run `pnpm --filter @tauminus/desktop test src/features/editor/bundle.test.ts`
+  to isolate the [release checks](../apps/desktop/src/features/editor/bundle.test.ts).
+  Inspect all production chunks including lazy imports, HTML and CSS for the
+  gallery entry, Lab modules, fixtures, catalogue and scoped styles. Confirm
+  the negative builds identify the offending module or asset. Check the
+  [CI fake-shell guard](../.github/workflows/ci.yml) separately. After the
+  production build, `rg -l -F 'command not found' apps/desktop/dist/assets`
+  should return no matches (exit 1).
+
+## Compare the product
+
+Run once per revision with a fresh absolute directory. The
+[screen suite](../apps/desktop/e2e/screens.spec.ts) starts at 1440 × 900,
+boots `ten-hosts` and shows the sidebar. For phone width it resizes to
+390 × 844 and opens Hosts. It writes PNGs for human review.
+
+```powershell
+$env:TAUMINUS_SCREENS = Join-Path ([IO.Path]::GetTempPath()) ("ten-hosts-" + (git rev-parse HEAD) + "-" + [guid]::NewGuid())
+pnpm --filter @tauminus/desktop e2e e2e/screens.spec.ts --workers=3 --retries=0 --grep 'ten-hosts '
+Get-ChildItem -LiteralPath $env:TAUMINUS_SCREENS -Filter 'ten-hosts-*.png' | Select-Object Name, Length
+```
+
+Confirm four nonempty images per revision. Attach the following browser pairs
+in order, link both images and explain every visible difference. Correct and
+recapture unintended changes before closing.
+
+| PNG stem | Before | After | Difference and disposition |
+| --- | --- | --- | --- |
+| ten-hosts-desktop-dark | | | |
+| ten-hosts-desktop-light | | | |
+| ten-hosts-phone-dark | | | |
+| ten-hosts-phone-light | | | |
+
+## Review matrix
+
+Link the completed delivery PRs alongside the issues. For each row include
+the observed result, evidence link, platform limits and any unverified claim.
+Separate source inspection, browser observations and human review.
+
+| Epic criterion | Delivery | Revision and command or steps | Result and evidence | Gaps or decision |
+| --- | --- | --- | --- | --- |
+| Find | [DS-01](https://github.com/pho-veteran/tauminus/issues/2) | | | |
+| Understand | [DS-02](https://github.com/pho-veteran/tauminus/issues/3) | | | |
+| Try and check context | [DS-03](https://github.com/pho-veteran/tauminus/issues/4) | | | |
+| See the whole app | DS-03 | | | |
+| Hand off, independent contributor and coding agent outcomes | [DS-04](https://github.com/pho-veteran/tauminus/issues/5) | | | |
+| Protect the app, original UI and release | [DS-05](https://github.com/pho-veteran/tauminus/issues/6) | | | |
+| Protect the app, four browser pairs | DS-05 | | | |
+| Closure, five linked deliveries and discrepancy decisions | [Epic](https://github.com/pho-veteran/tauminus/issues/1) | | | |

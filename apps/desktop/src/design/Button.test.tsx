@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { unnamedButtons } from "./audit.ts";
@@ -72,6 +73,26 @@ describe("busy Button", () => {
     expect(visible(el.querySelector(".tm-spinner-mark"))).toBe(true);
     expect(getComputedStyle(must(el.querySelector(".tm-spinner-arc"))).animationName).toBe("none");
     expect(el.querySelector(".tm-btn-text")?.textContent).toBe("Save");
+  });
+
+  it("ignores repeated activation until the work finishes", async () => {
+    let saves = 0;
+    const save = () => saves++;
+    const screen = await render(<Button onClick={save}>Save</Button>);
+    const button = screen.getByRole("button", { name: "Save" });
+    await button.click();
+    expect(saves).toBe(1);
+    await screen.rerender(
+      <Button busy onClick={save}>
+        Save
+      </Button>,
+    );
+    await expect.element(button).toHaveFocus();
+    await userEvent.keyboard("{Enter}{Enter} ");
+    expect(saves).toBe(1);
+    await screen.rerender(<Button onClick={save}>Save</Button>);
+    await userEvent.keyboard("{Enter}");
+    expect(saves).toBe(2);
   });
 
   it("ignores clicks while busy or unavailable and explains why", async () => {

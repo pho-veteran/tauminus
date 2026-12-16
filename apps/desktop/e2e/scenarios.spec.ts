@@ -26,6 +26,26 @@ for (const name of SCENARIO_NAMES) {
     });
     await bootScenario(page, name);
     await frame(page).ready();
+    if (name === "ten-hosts") {
+      const sidebar = frame(page);
+      const host = sidebar.host("dev-box");
+      const project = sidebar.project("cloudops-copilot");
+      await host.focus();
+      await expect(project).toBeVisible();
+      await page.keyboard.press("ArrowLeft");
+      await expect(host).toHaveAttribute("aria-expanded", "false");
+      await expect(project).toBeHidden();
+      await page.keyboard.press("ArrowRight");
+      await expect(host).toHaveAttribute("aria-expanded", "true");
+      await expect(project).toBeVisible();
+      await expect(host).toBeFocused();
+      await page.keyboard.press("Shift+F10");
+      const menu = page.getByRole("menu", { name: "Actions for dev-box" });
+      await expect(menu).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(host).toBeFocused();
+    }
     expect(foreign, SCENARIOS[name].label).toEqual([]);
   });
 }
