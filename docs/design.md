@@ -70,8 +70,9 @@ Its [search boundary](design-inventory.md#search-boundary) explains why a
 dynamic lookup can need manual inspection. The inventory describes product
 declarations at `2fee09b9`. The Lab pins Source and Where used to that revision.
 Guide and Test open the fork's `feat/design-system-lab` branch. Relative links
-in this document follow your checkout. The Lab, gallery and workspace checks
-below ran in Chromium at `b7968c34`.
+in this document follow your checkout. The original Lab, gallery and workspace
+checks ran in Chromium at `b7968c34`. At `fe767e88`, the integrated Chromium
+run passed 167 checks, including the redesigned playground, Studio and Ten hosts.
 A source match alone cannot prove a state ran.
 
 <a name="button-disabled"></a>
@@ -230,7 +231,7 @@ pnpm --filter @tauminus/desktop e2e e2e/tree-menus.spec.ts -g "mouse and keyboar
 At phone width, open **Hosts → More actions for dev-box**. Find **Add project…**
 in the sheet. Escape dismisses a visible tooltip first, then closes the sheet
 and returns focus to the actions button. See the
-[phone check](../apps/desktop/e2e/design-lab.spec.ts#L140-L163).
+[phone check](../apps/desktop/e2e/design-lab.spec.ts#L141-L164).
 
 **Evidence.** The menu test compares all four triggers and checks focus
 return. [Tree key handling](../apps/desktop/src/features/hosts/host-tree.ts#L480-L515)
@@ -256,12 +257,15 @@ pnpm --filter @tauminus/desktop e2e e2e/design-primitives.spec.ts e2e/tree-menus
 ```
 
 The catalogue check validates keys, case IDs, guide anchors and local links.
+At `fe767e88` it counted 73 distinct targets and checked 64 local links.
+It skips HTTP and HTTPS URLs. Open the 9 localhost links in a browser to
+confirm each loads the expected example.
 To check against a separate inventory at the same revision, pass the path to
 `inventory.json` as the script's argument.
 
-For the playground, see the tests for [blocked Upload actions](../apps/desktop/e2e/design-lab.spec.ts#L296-L315),
-[independent pane settings and reset](../apps/desktop/e2e/design-lab.spec.ts#L317-L391)
-and [Saving motion](../apps/desktop/e2e/design-lab.spec.ts#L393-L428).
+For the playground, see the tests for [blocked Upload actions](../apps/desktop/e2e/design-lab.spec.ts#L297-L316),
+[independent pane settings and reset](../apps/desktop/e2e/design-lab.spec.ts#L318-L392)
+and [Saving motion](../apps/desktop/e2e/design-lab.spec.ts#L394-L429).
 Run the browser checks separately to confirm interactions. Follow the
 [verification checklist](design-verification.md) to compare the release
 build and the four desktop and phone captures.
@@ -293,8 +297,8 @@ restores the Right pane's preset. For Button or Dialog it also removes that
 component's applied radius, leaving the other component's change intact.
 
 See the tests for [Studio tabs](../apps/desktop/e2e/design-studio.spec.ts#L37-L71),
-[form focus](../apps/desktop/e2e/design-lab-app.spec.ts#L95-L151) and
-[draft changes](../apps/desktop/e2e/design-lab-app.spec.ts#L172-L187).
+[form focus](../apps/desktop/e2e/design-lab-app.spec.ts#L138-L178) and
+[draft changes](../apps/desktop/e2e/design-lab-app.spec.ts#L199-L214).
 
 Both views run the current code. Compare revisions separately when reviewing
 a change to a shared default.
