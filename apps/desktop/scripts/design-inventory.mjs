@@ -16,6 +16,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { format } from "oxfmt";
 import { SyntaxKind as K } from "typescript/unstable/ast";
+import { skipOuterExpressions } from "typescript/unstable/ast/is";
 import { API, SymbolFlags } from "typescript/unstable/sync";
 
 // Pin the source review independently of commits that only regenerate the catalogue.
@@ -168,8 +169,6 @@ function galleryUse(node) {
 }
 
 function needsReview(init) {
-  while (init?.kind === K.ParenthesizedExpression || init?.kind === K.AsExpression)
-    init = init.expression;
   if (init?.kind === K.ElementAccessExpression) return true;
   if (init?.kind !== K.ConditionalExpression) return false;
   return init.whenTrue.kind !== K.StringLiteral || init.whenFalse.kind !== K.StringLiteral;
@@ -231,11 +230,14 @@ function catalogue(project, desktop, reviewed) {
     const seen = new Set();
     while (symbol && !bySymbol.has(symbol.id) && !seen.has(symbol.id)) {
       seen.add(symbol.id);
-      const init = symbol.valueDeclaration?.resolve(project)?.initializer;
-      if (init?.kind !== K.Identifier && init?.kind !== K.PropertyAccessExpression) break;
+      const initializer = symbol.valueDeclaration?.resolve(project)?.initializer;
+      if (!initializer) break;
+      const init = skipOuterExpressions(initializer);
+      if (init.kind !== K.Identifier && init.kind !== K.PropertyAccessExpression)
+        return { review: needsReview(init) };
       symbol = target(symbolAt(init.name ?? init));
     }
-    return { entry: bySymbol.get(symbol?.id), symbol };
+    return { entry: bySymbol.get(symbol?.id), review: !symbol };
   }
 
   // TypeScript preserves the original symbol even across a type-only star.
@@ -291,7 +293,7 @@ function catalogue(project, desktop, reviewed) {
       if (node.kind === K.JsxOpeningElement || node.kind === K.JsxSelfClosingElement) {
         const tag = node.tagName;
         if (tag.kind === K.PropertyAccessExpression || /^[A-Z]/u.test(tag.getText())) {
-          const { entry, symbol } = resolve(symbolAt(tag.name ?? tag));
+          const { entry, review: unresolved } = resolve(symbolAt(tag.name ?? tag));
           if (entry) {
             if (type === "test") entry.tests.add(location);
             else if (type === "gallery") entry.gallery.push(galleryUse(node));
@@ -299,10 +301,7 @@ function catalogue(project, desktop, reviewed) {
               entry.callers.add(location);
               if (owner) entry.parents.add(owner.key);
             }
-          } else if (
-            type !== "test" &&
-            (!symbol || needsReview(symbol.valueDeclaration?.resolve(project)?.initializer))
-          ) {
+          } else if (type !== "test" && unresolved) {
             review.push(location + ":" + line(tag) + " <" + tag.getText() + "> needs review");
           }
         }

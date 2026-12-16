@@ -188,17 +188,54 @@ await test("only runtime paths through star barrels expose components", (t) => {
   assert.equal(read().records[0].access, "module");
 });
 
-await test("a value alias keeps the original declaration, module and index names", (t) => {
+await test("plain, parenthesized and typed aliases preserve public names and gallery use", (t) => {
   const { write, read } = fixture(t);
-  write("src/design/Action.tsx", "function Original(){return null} export const Save = Original;");
   write("src/design/index.ts", 'export { Save as Upload } from "./Action.tsx";');
   write("src/design/gallery.tsx", 'import { Upload } from "./index.ts"; void <Upload />;');
-  const { records } = read();
-  assert.equal(records.length, 1);
-  assert.equal(records[0].key, "design/Action.tsx#Original");
-  assert.deepEqual(records[0].moduleExports, ["Save"]);
-  assert.deepEqual(records[0].indexExports, ["Upload"]);
-  assert.equal(records[0].example.kind, "direct");
+  for (const expression of [
+    "Original",
+    "(Original)",
+    "Original satisfies typeof Original",
+    "(Original as typeof Original)!",
+  ]) {
+    write(
+      "src/design/Action.tsx",
+      "function Original(){return null} export const Save = " + expression + ";",
+    );
+    const { records } = read();
+    assert.equal(records.length, 1);
+    assert.equal(records[0].key, "design/Action.tsx#Original");
+    assert.deepEqual(records[0].moduleExports, ["Save"], expression);
+    assert.deepEqual(records[0].indexExports, ["Upload"], expression);
+    assert.equal(records[0].example.kind, "direct", expression);
+  }
+});
+
+await test("assertions around dynamic selections keep the JSX review locations", (t) => {
+  const { write, read } = fixture(t);
+  write(
+    "tsconfig.json",
+    '{"compilerOptions":{"jsx":"preserve","module":"esnext","moduleResolution":"bundler","types":[],"strict":true,"noUncheckedIndexedAccess":true}}',
+  );
+  write("src/design/Pair.tsx", "export function X(){return null} export function Y(){return null}");
+  write(
+    "src/app/Main.tsx",
+    [
+      'import { X, Y } from "../design/Pair.tsx";',
+      "const widgets: Record<string, typeof X> = { X, Y };",
+      "export function Main({name, flag}: {name: string, flag: boolean}) {",
+      "  const ByName = widgets[name]!;",
+      "  const ByFlag = (flag ? X : Y) satisfies typeof X;",
+      "  return <><ByName /><ByFlag /></>;",
+      "}",
+    ].join("\n"),
+  );
+  const { records, review } = read();
+  assert.deepEqual(review, [
+    "apps/desktop/src/app/Main.tsx:6 <ByFlag> needs review",
+    "apps/desktop/src/app/Main.tsx:6 <ByName> needs review",
+  ]);
+  for (const record of records) assert.deepEqual(record.callers, []);
 });
 
 await test("lowercase namespaces resolve and conditional choices remain visible for review", (t) => {
