@@ -4,6 +4,12 @@ Thanks for helping. This file covers the setup, the checks a pull request must
 pass, and the rules that keep the codebase easy to change. Everyone taking part
 follows the [code of conduct](CODE_OF_CONDUCT.md).
 
+For a desktop UI question, start with the [design guide](docs/design.md).
+Use the [UI review workflow](docs/design-review.md) to trace a behaviour
+or try a change in the browser. Even for a read-only explanation, cite
+both the sample fixture and a separate production caller. Say which
+condition and wording each supplies.
+
 ## Prerequisites
 
 On every platform:
