@@ -160,7 +160,16 @@ function Gallery() {
 }
 
 const root = document.getElementById("root");
-if (root) {
+const isLab = () =>
+  location.hash === "#lab" ||
+  location.hash.startsWith("#lab/") ||
+  location.hash.startsWith("#preview/");
+if (root && isLab()) {
+  void import("./lab/Lab.tsx").then(({ mountLab }) => mountLab(root));
+} else if (root) {
+  window.addEventListener("hashchange", () => {
+    if (isLab()) location.reload();
+  });
   createRoot(root).render(
     <StrictMode>
       <ToastProvider>
