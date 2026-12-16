@@ -154,7 +154,8 @@ function Lab() {
     }
   }, [app, page]);
 
-  const changes = <Changes key={route} draft={draft} update={setDraft} />;
+  // Keep the focused change action mounted when only the sample frame switches.
+  const changes = <Changes key={app ? "workspace" : route} draft={draft} update={setDraft} />;
   return (
     <>
       <TooltipLayer />
