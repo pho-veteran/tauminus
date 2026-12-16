@@ -25,6 +25,7 @@ import {
 } from "../icons.tsx";
 import { examples } from "./Example.tsx";
 import { Choice } from "./Choice.tsx";
+import { stories } from "./Stories.tsx";
 
 interface Entry {
   key: string;
@@ -57,6 +58,38 @@ interface Data {
   guides: Guide[];
 }
 
+function strings(values: unknown) {
+  return Array.isArray(values) && values.every((value) => typeof value === "string");
+}
+
+function validEntry(entry: Entry) {
+  return (
+    typeof entry?.key === "string" &&
+    entry.key.includes("#") &&
+    typeof entry.name === "string" &&
+    typeof entry.area === "string" &&
+    Number.isSafeInteger(entry.line) &&
+    entry.line > 0 &&
+    ["index", "module", "private"].includes(entry.access) &&
+    strings(entry.imports) &&
+    strings(entry.callers) &&
+    strings(entry.tests) &&
+    (entry.terms === undefined || strings(entry.terms)) &&
+    (entry.confidence === undefined || typeof entry.confidence === "string") &&
+    ["direct", "parent", "scenario", "unverified"].includes(entry.example?.kind) &&
+    (entry.example.route === null || typeof entry.example.route === "string") &&
+    strings(entry.example.parents)
+  );
+}
+
+function validGuide(guide: Guide) {
+  return (
+    typeof guide?.key === "string" &&
+    strings([guide.id, guide.title, guide.anchor, guide.test]) &&
+    strings(guide.terms)
+  );
+}
+
 async function read(name: string) {
   const response = await fetch("/design-catalogue/" + name + ".json");
   if (!response.ok) throw new Error("Unavailable catalogue");
@@ -66,15 +99,29 @@ async function read(name: string) {
 export function useCatalogue() {
   const [data, setData] = useState<Data | null>();
   useEffect(() => {
+    if (data !== undefined) return undefined;
+    let active = true;
     void Promise.all([read("inventory"), read("guides")])
       .then(([inventory, guides]: [Omit<Data, "guides">, Guide[]]) => {
-        if (!Array.isArray(inventory.records) || !Array.isArray(guides))
+        if (
+          typeof inventory?.revision !== "string" ||
+          !/^[0-9a-f]{40}$/u.test(inventory.revision) ||
+          !Array.isArray(inventory.records) ||
+          !inventory.records.every(validEntry) ||
+          !Array.isArray(guides) ||
+          !guides.every(validGuide)
+        )
           throw new Error("Invalid catalogue");
-        setData({ ...inventory, guides });
+        if (active) setData({ ...inventory, guides });
       })
-      .catch(() => setData(null));
-  }, []);
-  return data;
+      .catch(() => {
+        if (active) setData(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [data]);
+  return { catalogue: data, retry: () => setData(undefined) };
 }
 
 const fork = "https://github.com/pho-veteran/tauminus/blob/";
@@ -85,13 +132,19 @@ function caseId(entry: Entry, guide?: Guide) {
   if (guide && ["button-disabled", "host-row", "saving"].includes(guide.id)) return guide.id;
   return examples.find((ex) => ex.key === entry.key)?.id;
 }
+function references(entry: Entry, guide?: Guide) {
+  const story = stories.find((item) => item.key === entry.key);
+  const test = guide?.test ?? (story ? "apps/desktop/e2e/design-stories.spec.ts" : entry.tests[0]);
+  return { story, test };
+}
+
 function file(entry: Entry) {
   return entry.key.slice(0, entry.key.lastIndexOf("#"));
 }
 
 function Links({ data, entry, guide }: { data: Data; entry: Entry; guide: Guide | undefined }) {
   const blob = fork + data.revision + "/";
-  const test = guide?.test ?? entry.tests[0];
+  const { test } = references(entry, guide);
   return (
     <div className="lab-links">
       {guide && (
@@ -129,8 +182,25 @@ function Links({ data, entry, guide }: { data: Data; entry: Entry; guide: Guide 
 export function Evidence({ catalogue, id }: { catalogue: Data | null | undefined; id: string }) {
   const entry = catalogue?.records.find((row) => row.key === id);
   const guide = catalogue?.guides.find((row) => row.key === id);
-  if (!catalogue || !entry)
-    return <p>{catalogue === undefined ? "Loading references…" : "References unavailable"}</p>;
+  if (catalogue === undefined)
+    return (
+      <p className="lab-evidence" role="status">
+        Loading references…
+      </p>
+    );
+  if (catalogue === null)
+    return (
+      <p className="lab-evidence" role="status">
+        References unavailable. Choose Retry in Components.
+      </p>
+    );
+  if (!entry)
+    return (
+      <p className="lab-evidence" role="status">
+        No references for this component.
+      </p>
+    );
+  const { story, test } = references(entry, guide);
   return (
     <section className="lab-evidence">
       <h2>{entry.name}</h2>
@@ -140,20 +210,23 @@ export function Evidence({ catalogue, id }: { catalogue: Data | null | undefined
       <p>
         {entry.area} / {access[entry.access]}
       </p>
+      {story && (
+        <p>
+          Lab example <code>#lab/{story.id}</code>
+        </p>
+      )}
       <Links data={catalogue} entry={entry} guide={guide} />
+      <p>{test ? "Test linked" : "No linked test"}</p>
       <h3>Inventory</h3>
+      <p>
+        Indexed at <code>{catalogue.revision.slice(0, 12)}</code>
+      </p>
       <p>
         {entry.example.kind}
         {entry.example.parents.length > 0 && " via " + entry.example.parents.join(", ")}
       </p>
-      <p>{entry.example.route ?? "No example route"}</p>
-      <p>
-        {entry.confidence && entry.confidence + " / "}
-        {entry.tests.length || guide ? "Test linked" : "No linked test"}
-      </p>
-      <p>
-        Indexed at <code>{catalogue.revision.slice(0, 12)}</code>
-      </p>
+      {(entry.example.route || !story) && <p>{entry.example.route ?? "No example route"}</p>}
+      {entry.confidence && <p>{entry.confidence}</p>}
     </section>
   );
 }
@@ -184,11 +257,13 @@ const icons = {
 
 export function Catalogue({
   catalogue,
+  onRetry,
   route,
   open,
   onClose,
 }: {
   catalogue: Data | null | undefined;
+  onRetry: () => void;
   route: string;
   open: boolean;
   onClose: () => void;
@@ -313,7 +388,14 @@ export function Catalogue({
           <p role="alert">
             Could not load the catalogue. Check inventory.json and guides.json in design-catalogue.
           </p>
-          <Button onClick={() => location.reload()}>Retry</Button>
+          <Button
+            onClick={() => {
+              input.current?.focus();
+              onRetry();
+            }}
+          >
+            Retry
+          </Button>
         </div>
       )}
       <div className="lab-list" key={showResults ? query + area + scope : "examples"}>
@@ -345,7 +427,7 @@ export function Catalogue({
                     <small id={"lab-meta-" + index}>
                       {id && access[entry.access] + " / "}
                       {id ?? entry.example.route ?? "No route"} /{" "}
-                      {guide || entry.tests.length ? "Test linked" : "No linked test"}
+                      {references(entry, guide).test ? "Test linked" : "No linked test"}
                     </small>
                   </li>
                 );

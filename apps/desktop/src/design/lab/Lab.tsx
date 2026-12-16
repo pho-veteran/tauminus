@@ -93,13 +93,14 @@ function Lab() {
   const [draft, setDraft] = useState<Draft>({});
   const [back, setBack] = useState("");
   const [open, setOpen] = useState(false);
-  const catalogue = useCatalogue();
+  const { catalogue, retry } = useCatalogue();
   const app = route === appRoute || route === tenHosts;
   const page = app ? back : route;
   const selected = examples.find(
     ({ id }) => page === "#lab/" + id || (page === "#lab" && id === "button"),
   );
-  const record = page.startsWith("#lab/record/")
+  const isRecord = page.startsWith("#lab/record/");
+  const record = isRecord
     ? catalogue?.records.find((row) => page === "#lab/record/" + encodeURIComponent(row.key))
     : undefined;
   const host = page === "#lab/host-row";
@@ -144,12 +145,14 @@ function Lab() {
   }, []);
   useLayoutEffect(() => {
     document.title = app ? "App Preview" : (title ?? "Components") + " | Design Lab";
+  }, [app, title]);
+  useLayoutEffect(() => {
     if (!app) {
       if (page === "#lab" && matchMedia("(min-width: 1120px)").matches)
         shell.current?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
       else shell.current?.querySelector("h1")?.focus();
     }
-  }, [app, page, title]);
+  }, [app, page]);
 
   const changes = <Changes key={route} draft={draft} update={setDraft} />;
   return (
@@ -182,7 +185,13 @@ function Lab() {
             <PaneLayout /> App Preview
           </a>
         </header>
-        <Catalogue catalogue={catalogue} route={page} open={open} onClose={() => setOpen(false)} />
+        <Catalogue
+          catalogue={catalogue}
+          onRetry={retry}
+          route={page}
+          open={open}
+          onClose={() => setOpen(false)}
+        />
         {app && !back ? null : selected ? (
           <Editor
             key={selected.id}
@@ -195,8 +204,10 @@ function Lab() {
           <div key={page} className="lab-message">
             <h1 tabIndex={-1}>
               {title ??
-                (page.startsWith("#lab/record/") && catalogue === undefined
-                  ? "Loading…"
+                (isRecord && !catalogue
+                  ? catalogue === undefined
+                    ? "Loading…"
+                    : "Catalogue unavailable"
                   : "Unknown case")}
             </h1>
             {host ? (
@@ -225,7 +236,9 @@ function Lab() {
                 </p>
                 <Evidence catalogue={catalogue} id={record.key} />
               </>
-            ) : page.startsWith("#lab/record/") && catalogue === undefined ? null : (
+            ) : isRecord && !catalogue ? (
+              catalogue === null && <p role="status">Choose Retry in Components.</p>
+            ) : (
               <>
                 <p role="alert">This example is unavailable. It may have moved or been removed.</p>
                 <a

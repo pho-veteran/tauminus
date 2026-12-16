@@ -36,8 +36,15 @@ contrast. The [token tests](../apps/desktop/src/app/theme-contrast.test.ts)
 check `--tm-dim` at 3:1. Record that distinction and check the rendered pair
 before claiming it meets the requirement.
 
-**If a case is missing**, return to the sidebar search. Try the deliberately
-unknown `#lab/sftp-next-review`. If “Next: review” finds no match, run
+**If a case is missing**, choose **Back to search**. Try this with the
+unknown case `#lab/sftp-next-review`.
+Use **Clear filters** to remove any previous query and filters. If the
+catalogue fails to load, check `inventory.json` and `guides.json` and choose
+**Retry** in **Components**. Focus returns to search. Your query, filters and
+draft stay in place.
+For a workspace load error, **Retry** inside App Preview reloads only the sample.
+
+If “Next: review” finds no match, run
 `git grep -n "Next: review" -- apps/desktop/src`. Search for `SftpPage`,
 inspect its catalogue record and follow
 [the caller](../apps/desktop/src/features/files/SftpPage.tsx) to `transferReason`
@@ -54,8 +61,10 @@ and ask the owner to resolve any open decision. Keep the baseline intact.
 
 ## Explain why Upload can take focus
 
-Search for “Upload” and open **Unavailable action** (`#lab/button-disabled`).
-In the inspector, open **Evidence** and follow **Source** to
+Search for “Upload” and choose **Button Playground design/Button.tsx**.
+That [search result](../apps/desktop/e2e/design-lab.spec.ts#L47-L96) opens
+**Unavailable action** (`#lab/button-disabled`). In the inspector, open
+**Evidence** and follow **Source** to
 [`design/Button.tsx#Button`](../apps/desktop/src/design/Button.tsx).
 The [design index](../apps/desktop/src/design/index.ts) exports it.
 The [SSH prompt](../apps/desktop/src/features/ssh/PromptDialog.tsx) has a
@@ -91,7 +100,8 @@ Right selected. Record both widths with **Fit pane** selected. Leave the
 left preset untouched. Use the inspector for settings and the previews
 for interaction.
 
-1. Choose **Edit right** and set **Label** to “Upload selected project files”.
+1. Choose **Edit right** above the pane. In **Properties**, set **Label**
+   to “Upload selected project files”.
    Keep Secondary, Md, Disabled on, Busy off, the original reason and System
    motion. Try Default then Compact in Light, then repeat in Dark. Tab to
    the right button each time. Check label fit, focus, description and the
@@ -100,7 +110,8 @@ for interaction.
    once. Expect counts of 0 left and 1 right. Choose **Reset right** without
    reloading. Compare both labels, reasons, settings and zero counts with
    the preset.
-3. Open **Button** (`#lab/button`) in the sidebar. Set **Button corner radius**
+3. If the Upload search is still active, choose **Clear filters**. Open
+   **Actions → Button** (`#lab/button`). Set **Button corner radius**
    to `--tm-radius-sm`. Check the right button and choose **Apply to app preview**.
    In the same tab, open **Dialog** (`#lab/dialog`). Set **Dialog corner radius**
    to `--tm-radius-xl`, then choose **Open dialog** in the preview. Inspect
@@ -112,7 +123,9 @@ for interaction.
    should keep their OS icons. On a phone, open **Hosts** to see the icons.
    Only the workspace reloads. Check **Changes (2)** and the **Home**
    selection under **This computer**. Open [Add host](../apps/desktop/src/features/hosts/AddHostDialog.tsx)
-   and move from Quick connect to Name. Type “Review box” there.
+   and press Tab four times from **Quick connect** to **Name**. Type “Review box”.
+   Tabbing past blank **Host name or IP** and **User name** fields can trigger
+   validation independently of the appearance settings.
    Press F6 to reach the toolbar. Check the outline on Original. Switch
    Original → Preview twice with the dialog open. Check computed radii
    against the [tokens](../apps/desktop/src/design/tokens.css) below.
@@ -191,18 +204,19 @@ missing step and repeat it. Share only anonymised findings and corrections.
 
 ## Walkthrough findings
 
-In the first Upload walkthrough, the reader found Button and its accessible
-description unaided. They identified a production caller only after a
-prompt. The [entry point](../CONTRIBUTING.md) and handoff now ask for both
-uses explicitly. On a second independent read from CONTRIBUTING.md, the
-reader found the fixture and SFTP caller, both reasons, the description
-and the blocked-click check without a hint or a file edit.
+The first Upload walkthrough needed a prompt to find a production caller.
+The [entry point](../CONTRIBUTING.md) and handoff now request both uses.
+The [independent code review at 1af4c31a](https://github.com/pho-veteran/tauminus/pull/10)
+traced both reasons, the description and the blocked-click check without
+a hint or a file edit. A separate newcomer response is still pending.
 
-At 1440 × 900 the independent replay measured two 668 px panes. The longer
-label fit on one line in both themes. Compact reduced the button height
-from 30 to 26 px. The counts, reset and four radius pairs matched the
-steps above. Keep the current defaults until a separate comparison covers
-other callers and narrower widths. The replay also revealed a missing
-focus outline on F6 and a phone-only route through the host card.
+At 1440 × 900, [the earlier replay](https://github.com/pho-veteran/tauminus/pull/10)
+measured two 668 px panes. With the sidebar and inspector visible in the
+[redesigned Lab at 4319918e](https://github.com/pho-veteran/tauminus/tree/4319918e873060f5b685d2d55f5fc4896196b169),
+a reviewer measured 454 px on the left and 453 px on the right in Chromium 159.
+The longer label still fit on one line in both themes. Compact reduced the
+button height from 30 to 26 px with a fine pointer. The counts, reset and
+four radius pairs matched the steps above. Keep the current defaults until
+a separate comparison covers other callers and narrower widths.
 
 [Design guide](design.md) · [Contributing](../CONTRIBUTING.md)
