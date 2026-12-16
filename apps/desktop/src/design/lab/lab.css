@@ -30,6 +30,8 @@
 :where(.lab-shell, .lab-workspace, .lab-message) :is(a, summary):hover {
   text-decoration: underline;
 }
+/* F6 crosses documents and may not trigger :focus-visible in the toolbar. */
+.lab-toggle .tm-btn:focus,
 :where(.lab-shell, .lab-workspace, .lab-message) :is(a, summary):focus-visible {
   outline: var(--tm-focus-ring);
   outline-offset: 2px;

@@ -8,6 +8,9 @@ import { frame } from "./pages/index.ts";
 const editor = "/design-gallery.html#lab/button-disabled";
 const preview = "/design-gallery.html#lab/app/ten-hosts";
 
+// The first navigation also waits for Vite to optimise the workspace dependencies.
+test.describe.configure({ timeout: 120_000 });
+
 declare function reportNativeAccess(): Promise<void>;
 
 function workspace(page: Page) {
@@ -107,6 +110,7 @@ test("Original and Preview preserve the mounted form, selection and keyboard foc
     await name.press("F6");
     const original = page.getByRole("button", { name: "Original", exact: true });
     await expect(original).toBeFocused();
+    await expect(original).toHaveCSS("outline-style", "solid");
     await page.keyboard.press("Enter");
     await radii(dialog, "--tm-radius", "--tm-radius-lg");
     await page.getByRole("button", { name: "Preview", exact: true }).press("Enter");

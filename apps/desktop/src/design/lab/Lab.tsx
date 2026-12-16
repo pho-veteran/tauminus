@@ -176,8 +176,13 @@ function Lab() {
               <section className="lab-message">
                 <h2>Find dev-box in the sample workspace</h2>
                 <p>
-                  Open App Preview and select Hosts on a phone. In Hosts and projects, move down to
-                  dev-box. Press Shift+F10 for its actions and Escape to return focus to the host.
+                  On desktop, move down to dev-box in Hosts and projects. Press Shift+F10 for its
+                  actions and Escape to return focus to the host.
+                </p>
+                <p>
+                  On a phone, open Hosts and choose More actions for dev-box. Find Add project… and
+                  press Escape to return focus to the actions button. If a tooltip is visible,
+                  Escape dismisses it first.
                 </p>
                 <p>HostRow is private to HostTree. The gallery menu is a separate example.</p>
                 <a href={appRoute} onClick={() => setBack(route)}>

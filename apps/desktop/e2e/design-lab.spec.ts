@@ -80,6 +80,31 @@ test("HostRow opens the real tree and history restores clean cases", async ({ pa
   await expect(upload(pane(page, "Left"))).toBeDisabled();
 });
 
+test("the phone HostRow route uses the host card and returns focus to its actions", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(lab + "/host-row");
+  await expect(page.getByText(/On a phone/u)).toContainText("More actions for dev-box");
+  await page.getByRole("link", { name: "Open ten-hosts workspace" }).click();
+  const app = page.getByTitle("App Preview").contentFrame();
+  await app
+    .getByRole("navigation", { name: "Workspace views" })
+    .getByRole("button", { name: "Hosts" })
+    .click();
+  const actions = app.getByRole("button", { name: "More actions for dev-box" });
+  await actions.press("Enter");
+  const sheet = app.getByRole("dialog");
+  await expect(sheet.getByText("Add project…", { exact: true })).toBeVisible();
+  const close = sheet.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(sheet.getByRole("button").nth(1)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(actions).toBeFocused();
+});
+
 test("phone keyboard users can clear filters, leave both panes and reset", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(lab);
