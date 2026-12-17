@@ -14,8 +14,15 @@ export function isFamily(value: string): value is Family {
   return families.some((name) => name === value);
 }
 
-export function discover(entries: typeof files.entries) {
-  const found = new Map<Family, Map<string, (typeof entries)[string]>>();
+type Experiments = Map<Family, Map<string, (typeof files.entries)[string]>>;
+type SetState = {
+  sets: Map<string, Selection>;
+  pendingSets: ReadonlySet<string>;
+  invalid: string[];
+};
+
+export function discover(entries: typeof files.entries, sources: Record<string, string> = {}) {
+  const found: Experiments = new Map();
   const invalid: string[] = [];
   for (const path of Object.keys(entries).toSorted((a, b) =>
     a.localeCompare(b, "en", { numeric: true }),
@@ -33,14 +40,77 @@ export function discover(entries: typeof files.entries) {
     variants.set(version, load);
     found.set(family, variants);
   }
-  return { found, invalid };
+  const result = loadSets(sources, found);
+  return { found, sets: result.sets, invalid: invalid.concat(result.invalid) };
+}
+
+export function loadSets(
+  sources: Record<string, string | (() => Promise<string>)>,
+  found: Experiments,
+  update?: (next: SetState) => void,
+): SetState {
+  const sets = new Map<string, Selection>();
+  const pending = new Set<string>();
+  const invalid: string[] = [];
+  function snapshot(): SetState {
+    return {
+      sets: new Map([...sets].toSorted(([a], [b]) => a.localeCompare(b, "en"))),
+      pendingSets: new Set(pending),
+      invalid: [...invalid],
+    };
+  }
+  for (const [path, source] of Object.entries(sources)) {
+    const file = path.replace(/^(\.\.\/){3}playground\//u, "");
+    const slug = /^sets\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.json$/u.exec(file)?.[1];
+    if (!slug) {
+      invalid.push(file);
+      continue;
+    }
+    const register = (text?: string) => {
+      try {
+        const selection = text && readDraft(text, found);
+        if (selection && Object.keys(selection).length) {
+          sets.set(slug, selection);
+          return;
+        }
+      } catch {
+        // Keep the other sets available while a file is being edited.
+      }
+      invalid.push(file);
+    };
+    if (typeof source === "string") {
+      register(source);
+      continue;
+    }
+    pending.add(slug);
+    const settle = (text?: string) => {
+      if (!pending.delete(slug)) return;
+      clearTimeout(timer);
+      register(text);
+      update?.(snapshot());
+    };
+    const timer = setTimeout(settle, 5_000);
+    void source().then(settle, () => settle());
+  }
+  return snapshot();
 }
 
 export const versionLabel = (id: string) => id.replace("/", " / ");
 
 function index(source: typeof files) {
+  const enabled = import.meta.env.MODE === "e2e";
+  const { found, invalid } = discover(enabled ? source.entries : {});
+  const topLevel = enabled && window === window.top && !location.hash.startsWith("#preview/");
+  const state = loadSets(topLevel ? source.sets : {}, found, (next) => {
+    // A hot update replaces the experiment index even if old imports are still pending.
+    if (registry.found !== found) return;
+    registry = { ...registry, ...next, invalid: invalid.concat(next.invalid) };
+    for (const notify of listeners) notify();
+  });
   return {
-    ...discover(import.meta.env.MODE === "e2e" ? source.entries : {}),
+    found,
+    ...state,
+    invalid: invalid.concat(state.invalid),
     drafts: source.drafts,
     styles: source.styles,
   };
@@ -62,6 +132,7 @@ function isSource(value: unknown): value is typeof files {
     value &&
     typeof value === "object" &&
     "entries" in value &&
+    "sets" in value &&
     "styles" in value &&
     "drafts" in value,
   );

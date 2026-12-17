@@ -1,7 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Tauminus contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Activity, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Activity,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
@@ -30,6 +38,12 @@ const tenHosts = "#lab/app/ten-hosts";
 
 const experiments = import.meta.env.MODE === "e2e";
 
+function readSet() {
+  if (!experiments || (location.hash !== appRoute && location.hash !== tenHosts)) return null;
+  const slug = new URL(location.href).searchParams.get("set");
+  return slug === "" ? "(empty)" : slug;
+}
+
 async function fileDraft() {
   try {
     return { draft: fromFile(await loadDraft()), error: "" };
@@ -44,12 +58,14 @@ async function fileDraft() {
 
 function Changes({
   draft,
+  choice,
   update,
   app,
   problem,
   setProblem,
 }: {
   draft: Draft;
+  choice: string | null;
   update: (next: Draft, replace?: boolean) => void;
   app: boolean;
   problem: string;
@@ -59,22 +75,23 @@ function Changes({
   const changes = useRef<HTMLButtonElement>(null);
   const { invalid, found } = useVersions();
   const count = Object.keys(draft).length;
-  const [loadingDraft, setLoadingDraft] = useState<Draft>();
-  const loading = loadingDraft === draft;
-  const latest = useRef<Draft | null>(draft);
+  const selection = useMemo(() => ({ draft, choice }), [draft, choice]);
+  const [loadingDraft, setLoadingDraft] = useState<typeof selection>();
+  const loading = loadingDraft === selection;
+  const latest = useRef<typeof selection | null>(selection);
   useLayoutEffect(() => {
-    latest.current = draft;
+    latest.current = selection;
     return () => {
       latest.current = null;
     };
-  }, [draft]);
+  }, [selection]);
   useEffect(() => {
     if (problem) changes.current?.focus();
   }, [problem]);
   async function load() {
-    setLoadingDraft(draft);
+    setLoadingDraft(selection);
     const next = await fileDraft();
-    if (latest.current !== draft) return;
+    if (latest.current !== selection) return;
     setLoadingDraft(undefined);
     if (!next.error) update(next.draft, true);
     setProblem(next.error);
@@ -113,13 +130,19 @@ function Changes({
           icon={<Layers />}
           variant="ghost"
           ref={changes}
+          aria-label="Customize"
+          aria-description={
+            count === 1
+              ? "1 component in your draft"
+              : (count || "No") + " components in your draft"
+          }
           aria-expanded={expanded}
           onClick={() => {
             setExpanded(!expanded);
             setProblem("");
           }}
         >
-          Changes ({count})
+          Customize
         </Button>
         {expanded && (
           <section aria-label="Applied changes" className="lab-changes" tabIndex={-1}>
@@ -216,6 +239,15 @@ function exampleAt(page: string) {
 function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
   const [route, setRoute] = useState(location.hash);
   const [draft, setDraft] = useState<Draft>(initial.draft);
+  // A named set is a view of the sample. Keep the editable draft independent.
+  const [choice, setChoice] = useState<string | null>(readSet);
+  const choose = useCallback((next: string | null) => {
+    const url = new URL(location.href);
+    if (next) url.searchParams.set("set", next);
+    else url.searchParams.delete("set");
+    history.replaceState(next === "" ? "lab-original" : null, "", url);
+    setChoice(next);
+  }, []);
   const [problem, setProblem] = useState(initial.error);
   const [reset, setReset] = useState(0);
   const [back, setBack] = useState("");
@@ -237,10 +269,21 @@ function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
   const shell = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    function navigate(event: HashChangeEvent) {
+    function navigate(event: Event) {
+      // Let the component drawer close and restore focus before focusing the next heading.
+      if (
+        event.type === "popstate" &&
+        !app &&
+        location.hash !== appRoute &&
+        location.hash !== tenHosts
+      )
+        return;
       if (location.hash === "#lab" || location.hash.startsWith("#lab/")) {
-        const from = new URL(event.oldURL).hash;
-        if (exampleAt(from) || from === "#lab/host-row") setPlayground(from);
+        if (exampleAt(route) || route === "#lab/host-row") setPlayground(route);
+        if (location.hash !== appRoute && location.hash !== tenHosts) {
+          if (new URL(location.href).searchParams.has("set")) choose(null);
+          else setChoice(null);
+        } else setChoice(readSet() ?? (history.state === "lab-original" ? "" : null));
         setRoute(location.hash);
       } else location.reload();
     }
@@ -266,14 +309,17 @@ function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
     const wide = matchMedia("(min-width: 1120px)");
     const close = () => setOpen(false);
     window.addEventListener("keydown", find);
+    // Back and Forward can change both the query and the hash without firing hashchange.
+    window.addEventListener("popstate", navigate);
     window.addEventListener("hashchange", navigate);
     wide.addEventListener("change", close);
     return () => {
       window.removeEventListener("keydown", find);
+      window.removeEventListener("popstate", navigate);
       window.removeEventListener("hashchange", navigate);
       wide.removeEventListener("change", close);
     };
-  }, []);
+  }, [app, choose, route]);
   useLayoutEffect(() => {
     document.title = app ? "App Preview" : (title ?? "Components") + " | Design Lab";
   }, [app, title]);
@@ -291,7 +337,9 @@ function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
     <Changes
       key={app ? "workspace" : route}
       draft={draft}
+      choice={choice}
       update={(next, replace) => {
+        if (app) choose(null);
         setDraft(next);
         if (replace) setReset((revision) => revision + 1);
         setProblem("");
@@ -305,7 +353,19 @@ function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
     <>
       <TooltipLayer />
       {app && (
-        <Workspace studio={route === appRoute} draft={draft} back={back || "#lab"}>
+        <Workspace
+          studio={route === appRoute}
+          switchSample={(studio) => {
+            const next = studio ? appRoute : tenHosts;
+            if (next === route) return;
+            history.pushState(history.state, "", next);
+            setRoute(next);
+          }}
+          draft={draft}
+          back={back || "#lab"}
+          choice={choice}
+          choose={choose}
+        >
           {changes}
         </Workspace>
       )}
@@ -473,6 +533,10 @@ export function mountLab(root: HTMLElement) {
       history.replaceState(history.state, "", url);
     }
     if (load) {
+      if (readSet()) {
+        view.render(<Lab initial={{ draft: {}, error: "" }} />);
+        return;
+      }
       view.render(
         <p className="lab-message" role="status">
           Loading draft…

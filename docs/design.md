@@ -10,6 +10,7 @@ for styles and [tokens.css](../apps/desktop/src/design/tokens.css) for values.
 | Start with | Where to look |
 |---|---|
 | Foundations | [Tokens](#tokens) for colour roles, spacing, typography, density and motion. [Primitives](#primitives) for icons. |
+| App Preview | [Compare version sets in one click](#compare-changes-in-the-workspace) or try a custom draft. |
 | Controls | [Button and IconButton](#button-disabled), [Pill and Spinner](#saving), [fields and other primitives](#primitives) and their [CSS classes](#component-classes). |
 | Interaction patterns | [Explain an unavailable action](#button-disabled), [show work in progress](#saving) or [return focus from a menu](#host-row). |
 | Feature components | [SFTP transfer steps and Guard Helper](#button-disabled) own their reasons. [HostTree](#host-row) owns host navigation. |
@@ -220,8 +221,9 @@ pnpm --filter @tauminus/desktop e2e e2e/tree-menus.spec.ts -g "mouse and keyboar
 
 1. The test seeds `/` with [TEN_HOSTS](../apps/desktop/e2e/fixtures/data.ts#L90-L96)
    before navigation, the same seed as [ten-hosts](../apps/desktop/e2e/fixtures/scenarios.ts#L82-L92).
-   In App Preview, F6 moves focus from the terminal to **Original**. Tab to
-   **This computer** in the tree and use Down to reach **dev-box**.
+   In App Preview, F6 moves focus from the terminal to **Original**. Tab
+   through the toolbar to **This computer** in the tree and use Down to
+   reach **dev-box**.
 2. The host starts open. Left collapses it, Right expands it and another
    Right enters **Synapse**. Left on a closed child moves to its parent.
    If the child is open, Left first collapses it. Enter or Space on the
@@ -260,8 +262,8 @@ pnpm --filter @tauminus/desktop e2e e2e/design-primitives.spec.ts e2e/tree-menus
 
 The catalogue check validates keys, case IDs, guide anchors and local links.
 At `fe767e88` it counted 73 distinct targets and checked 64 local links.
-It skips HTTP and HTTPS URLs. Open the 9 localhost links in a browser to
-confirm each loads the expected example.
+It skips HTTP and HTTPS URLs. Open the localhost links in a browser to
+confirm each loads the expected example, sample and version set.
 To check against a separate inventory at the same revision, pass the path to
 `inventory.json` as the script's argument.
 
@@ -274,6 +276,27 @@ build and the four desktop and phone captures.
 
 ## Compare changes in the workspace
 
+**Try a set in one click.** Open [Compact v2 in Studio](http://localhost:1420/design-gallery.html?set=compact-v2#lab/app/studio)
+or [Raised v2 in Ten hosts](http://localhost:1420/design-gallery.html?set=raised-v2#lab/app/ten-hosts).
+In **App Preview**, choose **Compact v2**, **Compact v3** or **Raised v2**
+under **Version set**. Each button applies its Button and Dialog versions
+immediately. Choose **Original** for the unmodified product. These choices
+leave your custom draft intact.
+
+Under **Sample data**, switch between [Studio](http://localhost:1420/design-gallery.html#lab/app/studio)
+with its [agent workspaces](../apps/desktop/e2e/fixtures/studio.ts) and
+**Ten hosts** with **dev-box** and **Home**. Switching samples reloads just
+the workspace and closes open forms. The selected set and draft survive.
+
+Copy the URL to share a named set. Only App Preview reads `?set=`.
+Refreshing reopens the set. Choosing **Original** or **My draft** removes
+`set` from the URL. If the set is unavailable, choose **Original** to continue.
+
+**Try your own combination.** A plain launch starts with an empty draft.
+**Customize** in both the Lab and App Preview describes how many components
+are in your draft. **My draft** appears under **Version set** once you have
+applied a change.
+
 1. Open [Button](http://localhost:1420/design-gallery.html#lab/button).
    In the inspector, choose `--tm-radius-sm` for **Button corner radius**
    and select **Apply to app preview**. In the same tab, open
@@ -282,30 +305,26 @@ build and the four desktop and phone captures.
    [file experiment](../apps/desktop/playground/README.md), **Apply to app preview**
    applies the version and radius together.
    The feature still supplies labels, actions and availability.
-2. Open **App Preview**. It starts in [Studio](http://localhost:1420/design-gallery.html#lab/app/studio)
-   with [sample agent workspaces](../apps/desktop/e2e/fixtures/studio.ts).
-   Choose **Ten hosts** for **dev-box** and **Home**, or **Studio** to
-   switch back. Switching samples reloads only the workspace. It discards
-   open forms and keeps the draft.
-3. Open **Add host** and type a sample name. On a phone, open **Hosts**
-   first. Press F6 to focus **Original**. Switch between **Original** and
-   **Preview** to compare styles in the same open dialog. Press F6
+2. Open **App Preview → Ten hosts → Add host**. On a phone, open **Hosts**
+   before **Add host**. Type a sample name. Press F6 to focus **Original**.
+   Tab reaches **My draft** next, or **Compact v2** when the draft is empty.
+   Compare **Original** and **My draft** in the same open dialog. Press F6
    again or choose **Return to workspace** (shown as **F6** on a phone)
    to resume editing. Full-screen dialogs keep square corners.
-4. Open **Changes (n)**, where *n* counts changed components. Pick another
-   version here to compare it in the open workspace. Choose
+3. Check the accessible description of **Customize** for “2 components in your draft”.
+   Open it and change a version to switch to **My draft**. Choose
    **Revert Button** or **Revert Dialog** to reset one component, or **Reset draft**
-   to clear both. Reloading the page also clears the draft.
+   to clear both. Reloading the page also clears the in-memory draft.
 
 Choose **Back to components** (the back arrow on a phone). **Reset right**
 restores the Right pane's preset and removes that component's applied changes.
 Other components keep their changes.
 
-See the tests for [Studio tabs](../apps/desktop/e2e/design-studio.spec.ts#L37-L71),
-[form focus](../apps/desktop/e2e/design-lab-app.spec.ts#L138-L178) and
-[draft changes](../apps/desktop/e2e/design-lab-app.spec.ts#L199-L214).
+See the tests for [Studio tabs](../apps/desktop/e2e/design-studio.spec.ts),
+[form focus and reset](../apps/desktop/e2e/design-lab-app.spec.ts) and
+[file drafts](../apps/desktop/e2e/playground.spec.ts).
 
-Both views run the current code. Compare revisions separately when reviewing
+All sets run the current code. Compare revisions separately when reviewing
 a change to a shared default.
 
 ## Tokens

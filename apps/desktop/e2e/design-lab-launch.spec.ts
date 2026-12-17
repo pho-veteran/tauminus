@@ -65,6 +65,9 @@ test("outside e2e Studio and Ten hosts offer launch instructions without startin
       await page.getByRole("link", { name: "Back to components" }).press("Enter");
       await expect(page).toHaveURL(gallery + "#lab");
       await expect(page.getByRole("searchbox", { name: "Search components" })).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Customize", exact: true }),
+      ).toHaveAccessibleDescription("No components in your draft");
       await page.close();
       expect(blocked, hash).toEqual([]);
     }

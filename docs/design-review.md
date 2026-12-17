@@ -5,7 +5,8 @@ stopping point before editing anything. An explanation needs links, an
 experiment stays in the Lab and a proposal needs a decision. Product work
 and publication each need explicit approval.
 For a [file experiment](../apps/desktop/playground/README.md), record both
-version paths in the review handoff.
+version paths in the review handoff. For a named set, include the full
+App Preview URL so a reviewer can open the same sample and set in one click.
 
 **Cite both the fixture and a separate production caller**, even for a
 read-only answer. For a blocked action, give the label, condition and
@@ -94,6 +95,17 @@ When `source.ready` is false, the compact flow's “Next: destination” gets
 cannot tell you whether a host is connected. Return the links and explanation
 only. Recheck `git status --short` against the starting state.
 
+## Review a named set in one click
+
+Open [Compact v2 in Studio](http://localhost:1420/design-gallery.html?set=compact-v2#lab/app/studio)
+or [Raised v2 in Ten hosts](http://localhost:1420/design-gallery.html?set=raised-v2#lab/app/ten-hosts)
+on the dev server. Substitute the printed origin if needed. Under **Sample data**,
+choose **Ten hosts** and open **Add host**. Under **Version set**, switch
+between **Compact v2**, **Compact v3** and **Raised v2**. Compare the button
+spacing and shadow in the same open form. All three use the roomy Dialog.
+Choose **Original** to compare both controls with the product. Reselect the
+set under review before copying the URL.
+
 ## Try a longer label and compare compact spacing
 
 Open `/design-gallery.html#lab/button-disabled` at 1440 × 900 with a fine
@@ -128,30 +140,33 @@ Tab presses.
    on **pi-lab**. Choose **Ten hosts** (`#lab/app/ten-hosts`). The same hosts
    should keep their OS icons. On a phone, open **Hosts** first. Scroll
    within the host list to see the remaining rows.
-   Only the workspace reloads. Check **Changes (2)** and the **Home**
-   selection under **This computer**. Open [Add host](../apps/desktop/src/features/hosts/AddHostDialog.tsx)
+   Only the workspace reloads. Check that **My draft** is selected and
+   **Customize** has the description “2 components in your draft”. Check
+   the **Home** selection under **This computer**. Open [Add host](../apps/desktop/src/features/hosts/AddHostDialog.tsx)
    and press Tab four times from **Quick connect** to **Name**. Type “Review box”.
    Tabbing past blank **Host name or IP** and **User name** fields can trigger
    validation independently of the appearance settings. Let the login lookup
    finish before comparing the form. Its temporary key-file hint can disappear
    even if you leave focus on Name.
-   Press F6 to reach the toolbar. Check the outline on Original. Switch
-   Original → Preview twice with the dialog open. Check computed radii
-   against the [tokens](../apps/desktop/src/design/tokens.css) below.
-   **Return to workspace** should refocus Name. Check the same input, value,
-   sidebar selection and the form's own labels and availability. Do not submit.
-5. Press F6, open **Changes (2)** and choose **Revert Button**. Check the
-   remaining Dialog choice. In the same panel, now **Changes (1)**, choose
-   **Reset draft**.
+   Press F6 and check the outline on **Original**. Press Enter to see the
+   product, then Tab and Enter to restore **My draft**. Press F6 to refocus
+   Name. Repeat using **Return to workspace** for the last step. Compare
+   computed radii with the [token values](../apps/desktop/src/design/tokens.css)
+   below. Check the same input, value, sidebar selection and the form's own
+   labels and availability. Do not submit.
+5. Press F6, open **Customize** and choose **Revert Button**. Check the
+   remaining Dialog choice and the description “1 component in your draft”.
+   Choose **Reset draft**. Expect “No components in your draft” and check
+   that **My draft** disappears.
    Use **Studio** to return to the agent sample or **Back to components**
    to resume editing components.
 
 | Desktop view | Cancel | Dialog |
 |---|---|---|
 | Original | 6 px | 8 px |
-| Preview with both choices | 4 px | 12 px |
-| Preview after Revert Button | 6 px | 12 px |
-| Reset draft, Changes (0) | 6 px | 8 px |
+| My draft with both choices | 4 px | 12 px |
+| My draft after Revert Button | 6 px | 12 px |
+| Original after Reset draft | 6 px | 8 px |
 
 Report observations and a recommendation only. The [styles](../apps/desktop/src/design/primitives.css)
 reach other `.tm-btn` and `.tm-dialog` users too, including the private
@@ -200,7 +215,7 @@ or checks **unverified** with the reason and next check. Record failures.
 Revision and task | requested stopping point
 Declaration key and supported import (or private parent) | owner and affected callers
 Fixture link and production caller link | label, condition and reason in each
-Guide and case URL | workspace sample and starting state
+Guide and case URL | workspace sample, version set URL or draft choices and starting state
 Browser and viewport | Preview or Compare, side edited and pane widths
 Theme, density, motion and token choices
 Ordered steps including reset | expected behaviour | actual observations
