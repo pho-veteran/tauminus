@@ -21,12 +21,12 @@ type SetState = {
   invalid: string[];
 };
 
+const versionOrder = new Intl.Collator("en", { numeric: true });
+
 export function discover(entries: typeof files.entries, sources: Record<string, string> = {}) {
   const found: Experiments = new Map();
   const invalid: string[] = [];
-  for (const path of Object.keys(entries).toSorted((a, b) =>
-    a.localeCompare(b, "en", { numeric: true }),
-  )) {
+  for (const path of Object.keys(entries).toSorted(versionOrder.compare)) {
     const file = path.replace(/^(\.\.\/){3}playground\/experiments\//u, "");
     const match = /^(\w+)\/(v[1-9]\d*\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.tsx$/u.exec(file);
     const family = match?.[1];
@@ -54,7 +54,9 @@ export function loadSets(
   const invalid: string[] = [];
   function snapshot(): SetState {
     return {
-      sets: new Map([...sets].toSorted(([a], [b]) => a.localeCompare(b, "en"))),
+      sets: new Map(
+        [...sets].toSorted(([a], [b]) => versionOrder.compare(a, b) || a.localeCompare(b, "en")),
+      ),
       pendingSets: new Set(pending),
       invalid: [...invalid],
     };
