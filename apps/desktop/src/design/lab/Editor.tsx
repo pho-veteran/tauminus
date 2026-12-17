@@ -4,9 +4,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button, Checkbox, Field, IconButton, TextInput } from "../index.ts";
 import { Eye, Preferences, SourceView, SplitPane, Undo } from "../icons.tsx";
-import { Choice } from "./Choice.tsx";
-import { radii, setAppearance, type Draft, type Family, type Radius } from "./draft.ts";
+import { Choice, VersionChoice } from "./Choice.tsx";
+import { radii, setAppearance, type Draft, type Edit } from "./draft.ts";
 import { defaults, type examples, type LabFrame, type Settings } from "./Example.tsx";
+import { useVersions, isFamily, versionLabel } from "./versions.ts";
 import { StoryControls } from "./Stories.tsx";
 
 type Side = "Left" | "Right";
@@ -16,6 +17,7 @@ function Pane({
   side,
   settings,
   appearance,
+  report,
   reset,
   active,
   compare,
@@ -25,6 +27,7 @@ function Pane({
   side: Side;
   settings: Settings;
   appearance: Draft;
+  report: ((message: string) => void) | undefined;
   reset: () => void;
   active: boolean;
   compare: boolean;
@@ -43,9 +46,9 @@ function Pane({
     const element = frame.current;
     if (!element) return;
     element.settings = settings;
-    if (element.contentDocument) setAppearance(element.contentDocument, appearance);
+    if (element.contentDocument) setAppearance(element.contentDocument, appearance, report);
     element.contentWindow?.dispatchEvent(new Event("lab-update"));
-  }, [settings, appearance]);
+  }, [settings, appearance, report]);
   useLayoutEffect(() => {
     if (compare && active && (id === "dialog" || id === "select")) {
       const canvas = frame.current?.closest(".lab-canvas");
@@ -70,13 +73,18 @@ function Pane({
             Edit {name}
           </Button>
         )}
+        {compare && (
+          <span className="lab-version">
+            {versionLabel(Object.values(appearance)[0]?.version || "Original")}
+          </span>
+        )}
         <span className="lab-size">{pixels} px</span>
         <IconButton
           label={"Reset " + name}
           icon={<Undo />}
           data-tip={
             side === "Right" && Object.keys(appearance).length
-              ? "Reset right and restore the original radius"
+              ? "Reset right and restore the original appearance"
               : undefined
           }
           onClick={() => {
@@ -94,7 +102,7 @@ function Pane({
         onLoad={(e) => {
           const doc = e.currentTarget.contentDocument;
           if (!doc) return;
-          setAppearance(doc, appearance);
+          setAppearance(doc, appearance, report);
           doc.addEventListener("pointerdown", select);
           doc.addEventListener("focusin", select);
         }}
@@ -165,17 +173,20 @@ function ButtonControls({
 export function Editor({
   example,
   draft,
+  reset,
   apply,
   evidence,
 }: {
   example: (typeof examples)[number];
   draft: Draft;
+  reset: number;
   apply: (draft: Draft) => void;
   evidence: React.ReactNode;
 }) {
   const { id, title } = example;
   const button = id === "button" || id === "button-disabled";
   const [compare, setCompare] = useState(id === "button-disabled" || id === "saving");
+  const [notice, setNotice] = useState("");
   const [target, setTarget] = useState<Side>("Right");
   const [showEvidence, setShowEvidence] = useState(false);
   const [panes, setPanes] = useState(() => ({ Left: defaults(id), Right: defaults(id) }));
@@ -183,16 +194,32 @@ export function Editor({
   const value = panes[side];
   const change = (patch: Partial<Settings>) =>
     setPanes({ ...panes, [side]: { ...value, ...patch } });
-  const family: Family = id === "dialog" ? "Dialog" : "Button";
+  const key = button ? "Button" : (example.key.split("#")[1] ?? "");
+  const family = isFamily(key) ? key : undefined;
+  const { found } = useVersions();
+  const versions = family && found.get(family);
   const baseline = family === "Dialog" ? "--tm-radius-lg" : "--tm-radius";
-  const [choice, setChoice] = useState<Radius>();
-  const applied = draft[family] ?? baseline;
-  const radius = choice ?? applied;
+  const applied = family ? draft[family] : undefined;
+  const [choice, setChoice] = useState<{ base: Edit | undefined; reset: number; edit: Edit }>();
+  const current =
+    choice && choice.reset === reset && choice.base === applied ? choice.edit : applied;
+  function tryEdit(edit: Edit) {
+    setChoice({ base: applied, reset, edit: { ...current, ...edit } });
+  }
+  const radius = current?.radius ?? baseline;
+  const version = current?.version ?? "";
   const edit = button || id === "dialog";
-  function save(next: Radius) {
+  const dirty = radius !== (applied?.radius ?? baseline) || version !== (applied?.version ?? "");
+  const right: Draft = family && current ? { [family]: current } : {};
+  function save(next?: Edit) {
+    if (!family) return;
     const updated = { ...draft };
-    if (next === baseline) delete updated[family];
-    else updated[family] = next;
+    if (!next?.version && (!next?.radius || next.radius === baseline)) delete updated[family];
+    else
+      updated[family] = {
+        ...(next.radius && next.radius !== baseline && { radius: next.radius }),
+        ...(next.version && { version: next.version }),
+      };
     apply(updated);
     setChoice(undefined);
   }
@@ -221,12 +248,11 @@ export function Editor({
               compare={compare}
               select={() => setTarget(name)}
               settings={panes[name]}
-              appearance={
-                name === "Right" && edit && radius !== baseline ? { [family]: radius } : {}
-              }
+              appearance={name === "Right" ? right : {}}
+              report={name === "Right" ? setNotice : undefined}
               reset={() => {
                 setPanes({ ...panes, [name]: defaults(id) });
-                if (name === "Right" && edit) save(baseline);
+                if (name === "Right") save();
               }}
             />
           ))}
@@ -292,6 +318,68 @@ export function Editor({
                 ))}
               </div>
             )}
+            {family && (edit || versions || version) && (
+              <section className="lab-appearance">
+                <h2>Appearance</h2>
+                {side === "Left" ? (
+                  <p>Left keeps the original component. Select Right to try changes.</p>
+                ) : (
+                  <>
+                    <VersionChoice
+                      family={family}
+                      value={version}
+                      onChange={(option) => tryEdit({ version: option })}
+                    />
+                    {edit && (
+                      <Choice
+                        label={family + " corner radius"}
+                        value={radius}
+                        values={radii}
+                        onChange={(option) => tryEdit({ radius: option })}
+                      />
+                    )}
+                    {notice && (
+                      <p role={notice.startsWith("Loading") ? "status" : "alert"}>{notice}</p>
+                    )}
+                    <p role="status">
+                      {dirty ? "Unapplied. " : ""}App Preview uses{" "}
+                      <code>{applied?.version ? versionLabel(applied.version) : "Original"}</code>
+                      {edit && (
+                        <>
+                          {" "}
+                          with <code>{applied?.radius ?? baseline}</code>
+                        </>
+                      )}
+                      {applied && ". Reset right removes this change."}
+                    </p>
+                    <Button
+                      variant="primary"
+                      disabled={
+                        Boolean(notice) || !dirty || Boolean(version && !versions?.has(version))
+                      }
+                      reason={
+                        notice ||
+                        (version && !versions?.has(version)
+                          ? "Choose an available version"
+                          : edit
+                            ? "Choose a different version or radius first"
+                            : "Choose a different version first")
+                      }
+                      onClick={() => save(current)}
+                    >
+                      Apply to app preview
+                    </Button>
+                    {edit && (
+                      <p>
+                        {button
+                          ? "Changes toolbar, tunnel and prompt buttons. Icon buttons keep their shape."
+                          : "Changes Add host, settings and palettes. Full-screen dialogs stay square."}
+                      </p>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
             {id !== "dialog" && id !== "saving" && (
               <section className="lab-controls">
                 <h2 className="lab-full">Example state</h2>
@@ -333,41 +421,6 @@ export function Editor({
                 onChange={(motion) => change({ motion })}
               />
             </section>
-            {edit && (
-              <section className="lab-appearance">
-                <h2>Appearance</h2>
-                {side === "Left" ? (
-                  <p>The left side keeps the original radius. Select Right to try a new one.</p>
-                ) : (
-                  <>
-                    <Choice
-                      label={family + " corner radius"}
-                      value={radius}
-                      values={radii}
-                      onChange={setChoice}
-                    />
-                    <p role="status">
-                      {radius !== applied ? "Unapplied. " : ""}App Preview uses{" "}
-                      <code>{applied}</code>
-                      {applied !== baseline && ". Reset right removes this change."}
-                    </p>
-                    <Button
-                      variant="primary"
-                      disabled={radius === applied}
-                      reason="Choose a different radius first"
-                      onClick={() => save(radius)}
-                    >
-                      Apply to app preview
-                    </Button>
-                    <p>
-                      {button
-                        ? "Changes toolbar, tunnel and prompt buttons. Icon buttons keep their shape."
-                        : "Changes Add host, settings and palettes. Full-screen dialogs stay square."}
-                    </p>
-                  </>
-                )}
-              </section>
-            )}
           </div>
         )}
       </aside>

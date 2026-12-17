@@ -62,6 +62,7 @@ test("Studio restores four agent terminals and keeps the selected tab across com
     await page.getByRole("button", { name, exact: true }).click();
     await expect(page.getByRole("button", { name, exact: true, pressed: true })).toBeVisible();
     await expect(logs).toHaveAttribute("aria-selected", "true");
+    await expect(hosts.getByRole("treeitem", { selected: true })).toHaveAccessibleName("Synapse");
     await expect(terminals).toContainText("GET /search");
   };
   await compare("Original");

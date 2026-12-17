@@ -5,8 +5,9 @@ import { execFileSync } from "node:child_process";
 import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import { grammarTables } from "./scripts/grammar-tables.ts";
+import { playground } from "./scripts/playground.ts";
 import { pdfDecoders } from "./scripts/pdf-decoders.ts";
 
 // Port and watch settings follow the Tauri Vite template: the Tauri CLI
@@ -22,14 +23,49 @@ function revision(): string {
   }
 }
 
+function e2eFakeClients(): Plugin {
+  const client = /[\\/]src[\\/]ipc[\\/]fake(?:-(?!guard\.ts$)[\w-]+)?\.ts$/u;
+  const group = { name: "fake-clients", test: client, includeDependenciesRecursively: false };
+  let main: string | undefined;
+  let facades: string[] = [];
+  return {
+    name: "e2e-fake-clients",
+    apply: (_, { command, mode }) => command === "build" && mode === "e2e",
+    config: () => ({
+      build: {
+        rolldownOptions: { output: { codeSplitting: { groups: [group] } } },
+        modulePreload: {
+          resolveDependencies: (file, deps) => (file === main ? [...deps, ...facades] : deps),
+        },
+      },
+    }),
+    // Rolldown keeps a small re-export per dynamic import. Fetch them together
+    // only when the seeded workspace imports main. The guard opens on demand.
+    generateBundle(_, bundle) {
+      main = undefined;
+      facades = [];
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== "chunk" || !chunk.facadeModuleId) continue;
+        if (chunk.facadeModuleId.endsWith("/src/main.tsx")) main = chunk.fileName;
+        if (client.test(chunk.facadeModuleId)) facades.push(chunk.fileName);
+      }
+    },
+  };
+}
+
+// Render callbacks cannot use component-local memo slots or Fast Refresh.
+const skipComponents = [/[\\/]node_modules[\\/]/, /[\\/]playground[\\/]experiments[\\/]/];
+
 export default defineConfig({
   define: { TAUMINUS_BUILD_REVISION: JSON.stringify(revision()) },
   plugins: [
-    react(),
-    babel({ presets: [reactCompilerPreset()] }),
+    react({ refreshExclude: skipComponents }),
+    babel({ presets: [reactCompilerPreset()], exclude: skipComponents }),
     tailwindcss(),
     grammarTables(),
     pdfDecoders(),
+    playground(),
+    e2eFakeClients(),
   ],
   resolve: {
     tsconfigPaths: true,

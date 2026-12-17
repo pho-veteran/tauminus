@@ -178,13 +178,23 @@
   inset-block-start: 100%;
   inset-inline-end: var(--tm-space-2);
   width: min(30rem, calc(100% - 16px));
-  max-height: min(16rem, calc(100dvh - 100% - 8px));
+  max-height: min(26rem, calc(100dvh - 100% - 8px));
+  overflow-wrap: anywhere;
   overflow: auto;
   overscroll-behavior: contain;
   box-shadow: var(--tm-elev-2);
   padding: var(--tm-space-3);
   background: var(--tm-pane);
   border-radius: var(--tm-radius-lg);
+}
+.lab-changes .lab-row > button:last-child {
+  margin-left: auto;
+}
+.lab-changes .lab-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--tm-space-3);
+  margin-block: var(--tm-space-3);
 }
 .lab-changes .lab-row {
   margin-bottom: var(--tm-space-2);
@@ -401,6 +411,14 @@
   background-color: var(--tm-pane);
   border-radius: var(--tm-radius);
 }
+.lab-pane-bar .lab-version {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--tm-fs-sm);
+  color: var(--tm-muted);
+}
 .lab-pane-bar .lab-size {
   padding: 4px 6px;
   margin-left: auto;
@@ -504,6 +522,7 @@
   align-self: end;
   min-height: var(--tm-ctl-h);
 }
+.lab-appearance + section,
 .lab-controls + section {
   border-top: 1px solid var(--tm-line);
 }
@@ -835,4 +854,16 @@
   line-height: 1.5;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.lab-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: var(--tm-space-3);
+  background: var(--tm-pane);
+  border-bottom: 1px solid var(--tm-line);
+  overflow-wrap: anywhere;
+  max-height: 25%;
+  overflow: auto;
 }
