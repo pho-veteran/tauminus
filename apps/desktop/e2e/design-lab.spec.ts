@@ -112,6 +112,102 @@ test("sidebar search separates declarations, clears filters and keeps the query 
   await expect(search).toHaveValue("Upload");
 });
 
+test("All components keeps Back to playground pinned through the last result and retains the draft", async ({
+  page,
+}) => {
+  await page.goto(lab + "/button-disabled");
+  const panel = inspector(page);
+  await choose(panel, "Button corner radius", "--tm-radius-sm");
+  await panel.getByRole("button", { name: "Apply to app preview" }).click();
+  const nav = components(page);
+  const all = nav.getByRole("button", { name: `All components (${inventory.records.length})` });
+  await all.press("Enter");
+  const results = nav.getByRole("list", { name: "Results" });
+  const back = nav.getByRole("button", { name: "Back to playground", exact: true });
+  await expect(back).toBeInViewport({ ratio: 1 });
+  await expect(nav.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(back).toBeFocused();
+  const top = await back.evaluate((el) => el.getBoundingClientRect().top);
+  await results.getByRole("link").last().scrollIntoViewIfNeeded();
+  await expect(results.getByRole("link").first()).not.toBeInViewport();
+  await expect(back).toBeInViewport({ ratio: 1 });
+  expect(await back.evaluate((el) => el.getBoundingClientRect().top)).toBe(top);
+  await back.press("Enter");
+  await expect(results).toBeHidden();
+  await expect(all).toBeInViewport({ ratio: 1 });
+  await expect(nav.getByRole("link", { name: "Unavailable action" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(page.getByRole("button", { name: "Changes (1)" })).toBeVisible();
+  await expect(panel.getByLabel("Button corner radius")).toHaveText("--tm-radius-sm");
+});
+
+test("Back to playground in phone detail returns to the example before the private component", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(lab + "/switch");
+  const label = inspector(page).getByLabel("Label", { exact: true });
+  await label.fill("Keep this label");
+  await page.getByRole("button", { name: "Components", exact: true }).press("Enter");
+  const drawer = page.getByRole("dialog", { name: "Components" });
+  await drawer.getByRole("button", { name: /^All components/u }).press("Enter");
+  await drawer
+    .getByRole("link", { name: "Button Private features/ssh/PromptDialog.tsx" })
+    .press("Enter");
+  await expect(drawer).toBeHidden();
+  await expect(page).toHaveURL(
+    lab + "/record/" + encodeURIComponent("features/ssh/PromptDialog.tsx#Button"),
+  );
+  const back = page.getByRole("link", { name: "Back to playground", exact: true });
+  await expect(back).toBeVisible();
+  await back.press("Enter");
+  await expect(page).toHaveURL(lab + "/switch");
+  await expect(page.getByRole("heading", { name: "Switch", level: 1 })).toBeFocused();
+  await expect(label).toHaveValue("Keep this label");
+  await page.getByRole("button", { name: "Components", exact: true }).press("Enter");
+  await expect(drawer.getByRole("button", { name: /^All components/u })).toBeVisible();
+});
+
+test("landscape search keeps the focused match visible with filters open", async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.goto(lab + "/button");
+  const menu = page.getByRole("button", { name: "Components", exact: true });
+  await expect(menu).toBeVisible();
+  await page.getByRole("main").evaluate((el) => (el.scrollTop = 90));
+  await menu.press("Enter");
+  const nav = components(page);
+  await nav.getByRole("button", { name: "Filters", exact: true }).click();
+  const search = nav.getByRole("searchbox");
+  await search.fill("PromptDialog.tsx#Button");
+  const match = nav.getByRole("link", { name: /Button Private/u });
+  await expect(match).toBeVisible();
+  await expect(nav.getByRole("status")).toHaveText("1 result");
+  await search.press("ArrowDown");
+  await expect(match).toBeFocused();
+  await expect(match).toBeInViewport({ ratio: 1 });
+  await expect(nav.getByRole("button", { name: "Back to playground" })).toBeInViewport();
+  await page.keyboard.press("Enter");
+  const back = page.getByRole("link", { name: "Back to playground" });
+  await expect(back).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(back).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Button", level: 1 })).toBeFocused();
+  await page.keyboard.press("Tab");
+  const preview = page.getByRole("button", { name: "Preview", exact: true });
+  await expect(preview).toBeFocused();
+  const toolbarBottom = await menu.evaluate(
+    (el) => el.closest("header")!.getBoundingClientRect().bottom,
+  );
+  expect(await preview.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(
+    toolbarBottom,
+  );
+});
+
 test("HostRow opens the real tree and history restores clean cases", async ({ page }) => {
   await page.goto(lab + "/button-disabled");
   await inspector(page).getByLabel("Label", { exact: true }).fill("Only in this example");

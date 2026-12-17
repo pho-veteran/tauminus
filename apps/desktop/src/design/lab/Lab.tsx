@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Tauminus contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Activity, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
 import { applyTheme } from "@/app/theme.ts";
 import { Button, IconButton, TooltipLayer } from "../index.ts";
-import { FileCode, Layers, PanelLeft, PaneLayout } from "../icons.tsx";
+import { ArrowLeft, FileCode, Layers, PanelLeft, PaneLayout } from "../icons.tsx";
 import { Catalogue, Evidence, hostStory, useCatalogue } from "./Catalogue.tsx";
 import { VersionChoice } from "./Choice.tsx";
 import { fromFile, type Draft } from "./draft.ts";
@@ -209,6 +209,10 @@ function Changes({
   );
 }
 
+function exampleAt(page: string) {
+  return examples.find(({ id }) => page === "#lab/" + id || (page === "#lab" && id === "button"));
+}
+
 function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
   const [route, setRoute] = useState(location.hash);
   const [draft, setDraft] = useState<Draft>(initial.draft);
@@ -216,13 +220,15 @@ function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
   const [reset, setReset] = useState(0);
   const [back, setBack] = useState("");
   const [open, setOpen] = useState(false);
+  const [playground, setPlayground] = useState("");
+  const [catalogueKey, setCatalogueKey] = useState(0);
   const app = route === appRoute || route === tenHosts;
   const { catalogue, retry } = useCatalogue(!app || Boolean(back));
   const page = app ? back : route;
-  const selected = examples.find(
-    ({ id }) => page === "#lab/" + id || (page === "#lab" && id === "button"),
-  );
+  const selected = exampleAt(page);
   const isRecord = page.startsWith("#lab/record/");
+  const editor = isRecord ? exampleAt(playground) : selected;
+  const returnTo = playground || "#lab";
   const record = isRecord
     ? catalogue?.records.find((row) => page === "#lab/record/" + encodeURIComponent(row.key))
     : undefined;
@@ -231,8 +237,10 @@ function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
   const shell = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    function navigate() {
+    function navigate(event: HashChangeEvent) {
       if (location.hash === "#lab" || location.hash.startsWith("#lab/")) {
+        const from = new URL(event.oldURL).hash;
+        if (exampleAt(from) || from === "#lab/host-row") setPlayground(from);
         setRoute(location.hash);
       } else location.reload();
     }
@@ -271,6 +279,7 @@ function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
   }, [app, title]);
   useLayoutEffect(() => {
     if (!app) {
+      shell.current?.scrollTo(0, 0);
       if (page === "#lab" && matchMedia("(min-width: 1120px)").matches)
         shell.current?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
       else shell.current?.querySelector("h1")?.focus();
@@ -323,22 +332,15 @@ function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
           </a>
         </header>
         <Catalogue
+          key={catalogueKey}
           catalogue={catalogue}
+          returnTo={isRecord ? returnTo : undefined}
           onRetry={retry}
           route={page}
           open={open}
           onClose={() => setOpen(false)}
         />
-        {app && !back ? null : selected ? (
-          <Editor
-            key={selected.id}
-            example={selected}
-            draft={draft}
-            apply={setDraft}
-            reset={reset}
-            evidence={<Evidence catalogue={catalogue} id={selected.key} />}
-          />
-        ) : (
+        {!(app && !back) && !selected && (
           <div key={page} className="lab-message">
             <h1 tabIndex={-1}>
               {title ??
@@ -348,6 +350,15 @@ function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
                     : "Catalogue unavailable"
                   : "Unknown case")}
             </h1>
+            {isRecord && (
+              <a
+                className="lab-return"
+                href={returnTo}
+                onClick={() => setCatalogueKey((key) => key + 1)}
+              >
+                <ArrowLeft /> Back to playground
+              </a>
+            )}
             {host ? (
               <>
                 <h2>Find dev-box in the sample workspace</h2>
@@ -390,6 +401,18 @@ function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
               </>
             )}
           </div>
+        )}
+        {editor && (
+          <Activity mode={isRecord ? "hidden" : "visible"}>
+            <Editor
+              key={editor.id}
+              example={editor}
+              draft={draft}
+              apply={setDraft}
+              reset={reset}
+              evidence={<Evidence catalogue={catalogue} id={editor.key} />}
+            />
+          </Activity>
         )}
       </main>
     </>
