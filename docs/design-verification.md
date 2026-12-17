@@ -82,7 +82,7 @@ a screen reader and record its version, the browser and what it announced.
   with OS reduced motion. Restore normal motion and set **Motion** to
   **Reduced** in the inspector for Right alone. Check that Left still turns.
 - [ ] **HostRow.** In **App Preview**, choose **Ten hosts**. With Home
-  selected under **This computer**, press F6 to leave the terminal. Tab
+  selected under **This computer**, press F6 to focus **Version set**. Tab
   through the toolbar to This computer, then use Down to reach dev-box
   without changing the Home selection. Use Left to hide cloudops-copilot
   and Right to restore it. Open the menu with Shift+F10 and press Escape
@@ -95,15 +95,22 @@ a screen reader and record its version, the browser and what it announced.
 - [ ] Start at `/design-gallery.html#lab`. Check **Customize** in the Lab
   and in **App Preview**. Expect the accessible description
   “No components in your draft”. Check that the **Sample data** group
-  contains **Studio** and **Ten hosts**. The **Version set** group should
-  start with **Original** selected, followed by **Compact v2**, **Compact v3**
-  and **Raised v2** in slug order. Check that **My draft** and a standalone
-  **Preview** button are absent. From the workspace, press F6 to focus
-  **Original** and Tab once to reach **Compact v2**.
+  contains **Studio** and **Ten hosts**. From the workspace, press F6.
+  Expect focus on a single button named **Version set**. Its visible text
+  and accessible description should both be “Original”.
+- [ ] Open **Version set**. Check that the listbox starts with **Original**
+  selected, followed by **Compact v2**, **Compact v3** and **Raised v2** in
+  slug order. Check that **My draft** and a standalone **Preview** button
+  are absent. Use Down and Up to move the highlight. Press End to reach
+  **Raised v2**, Home to return to **Original**, then type `ra` to highlight
+  **Raised v2** again. Press Escape. Focus should return to **Version set**
+  with **Original** unchanged. Press F6 to return to the workspace.
 - [ ] Open `/design-gallery.html?set=compact-v2#lab/app/studio` and
   `/design-gallery.html?set=raised-v2#lab/app/ten-hosts` separately. Each
-  should open the requested sample with the named set active. Switch sets
-  in one click. Compare Button and Dialog with the [set files](../apps/desktop/playground/README.md#try-a-version-set-in-one-click).
+  should open the requested sample with the named set active. Open
+  **Version set** and choose **Compact v3**. Check that the button keeps
+  its accessible name. Its text and description should now read “Compact v3”.
+  Compare Button and Dialog with the [set files](../apps/desktop/playground/README.md#choose-a-version-set).
   Switch samples and refresh. Check that the new sample and selected set
   survive in the URL, the draft stays empty and selecting a set writes
   nothing to files or `localStorage`.
@@ -130,11 +137,13 @@ a screen reader and record its version, the browser and what it announced.
   **Customize** still describes “2 components in your draft”. Select
   **My draft**. Confirm that both radii return and `set` leaves the URL.
 - [ ] On desktop, leave Home selected, focus dev-box, then open
-  Add host and type `Sample machine` in Name. Press F6 to focus Original.
-  Press Enter, Tab once to **My draft**, then Enter and F6 to return to Name.
-  Repeat the round trip. Compare computed radii to the token values and check
-  that the same dialog DOM node, input value, selected Home project and app
-  instance survive.
+  Add host and type `Sample machine` in Name. Press F6 to focus **Version set**.
+  Press Enter to open the list. Check that **My draft** is selected just
+  after **Original**. Press Home and Enter to choose **Original**. Reopen
+  the list, move down to **My draft** and press Enter. Press F6 from the
+  closed selector to return to Name. Repeat the round trip. Compare computed
+  radii to the token values and check that the same dialog DOM node, input
+  value, selected Home project and app instance survive.
 - [ ] Try **Return to workspace** as an alternative to the second F6. Edit
   the name, then use **Customize → Revert Button**. Confirm that Dialog
   remains and the description reads “1 component in your draft”. Choose

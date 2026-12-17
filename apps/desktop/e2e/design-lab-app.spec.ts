@@ -18,10 +18,30 @@ function workspace(page: Page) {
   return page.getByTitle("App Preview", { exact: true }).contentFrame();
 }
 
-function version(page: Page, name: string) {
-  return page
-    .getByRole("group", { name: "Version set", exact: true })
-    .getByRole("button", { name, exact: true });
+function versionSet(page: Page) {
+  return page.getByRole("button", { name: "Version set", exact: true });
+}
+
+async function expectVersion(page: Page, name: string) {
+  const trigger = versionSet(page);
+  await expect(trigger).toHaveText(name);
+  await expect(trigger).toHaveAccessibleDescription(name);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+}
+
+async function selectVersion(page: Page, name: string) {
+  await versionSet(page).click();
+  await page.getByRole("option", { name, exact: true }).click();
+  await expectVersion(page, name);
+}
+
+async function expectNoDraftOption(page: Page) {
+  await versionSet(page).click();
+  const list = page.getByRole("listbox", { name: "Version set", exact: true });
+  await expect(list).toBeFocused();
+  await expect(list.getByRole("option", { name: "My draft", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(versionSet(page)).toBeFocused();
 }
 
 async function expectDraft(page: Page, count: 0 | 1 | 2) {
@@ -90,7 +110,7 @@ async function draft(page: Page, layout: "desktop" | "phone" = "desktop") {
   await expectDraft(page, 2);
   await openTenHosts(page);
   await expectDraft(page, 2);
-  await expect(version(page, "My draft")).toHaveAttribute("aria-pressed", "true");
+  await expectVersion(page, "My draft");
 }
 
 async function radii(dialog: Locator, buttonToken: string, dialogToken: string) {
@@ -169,25 +189,29 @@ test("Original and My draft preserve the mounted form, selection and keyboard fo
   await name.fill("Sample machine");
   const originalDialog = await dialog.elementHandle();
   const originalSelection = await selected.elementHandle();
+  const trigger = versionSet(page);
+  const list = page.getByRole("listbox", { name: "Version set", exact: true });
   const compare = async () => {
     await name.press("F6");
-    const original = version(page, "Original");
-    await expect(original).toBeFocused();
-    await expect(original).toHaveCSS("outline-style", "solid");
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveCSS("outline-style", "solid");
     await page.keyboard.press("Enter");
+    await expect(list).toBeFocused();
+    await expect(list.getByRole("option", { selected: true })).toHaveAccessibleName("My draft");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Enter");
+    await expect(trigger).toBeFocused();
+    await expectVersion(page, "Original");
     await radii(dialog, "--tm-radius", "--tm-radius-lg");
-    await page.keyboard.press("Tab");
-    const active = version(page, "My draft");
-    await expect(active).toBeFocused();
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    await expect(list).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Space");
+    await expect(trigger).toBeFocused();
+    await expectVersion(page, "My draft");
     await radii(dialog, "--tm-radius-sm", "--tm-radius-xl");
     await page.keyboard.press("F6");
     await expect(name).toBeFocused();
-    await expect(active).toHaveAttribute("aria-pressed", "true");
-    await expect(active).not.toHaveCSS(
-      "background-color",
-      await original.evaluate((node) => getComputedStyle(node).backgroundColor),
-    );
     await expect(name).toHaveValue("Sample machine");
     expect(await dialog.evaluate((node, initial) => node === initial, originalDialog)).toBe(true);
     expect(await selected.evaluate((node, initial) => node === initial, originalSelection)).toBe(
@@ -239,8 +263,8 @@ test("replace, remove and clear individual appearance choices without changing p
   await radii(dialog, "--tm-radius", "--tm-radius-xl");
   await reset.click();
   await expectDraft(page, 0);
-  await expect(version(page, "My draft")).toHaveCount(0);
-  await expect(version(page, "Original")).toHaveAttribute("aria-pressed", "true");
+  await expectVersion(page, "Original");
+  await expectNoDraftOption(page);
   await radii(dialog, "--tm-radius", "--tm-radius-lg");
   await expect(page.getByText("Sample data", { exact: true })).toBeVisible();
   expect(
@@ -253,7 +277,7 @@ test("a reload and a normal workspace launch cannot inherit the Lab draft", asyn
   await expect(workspace(page).getByRole("treeitem", { name: "dev-box" })).toBeVisible();
   await page.reload();
   const customize = await expectDraft(page, 0);
-  await expect(version(page, "My draft")).toHaveCount(0);
+  await expectNoDraftOption(page);
   const hint = page.getByText(
     "Select a component version or change a corner radius to start a draft.",
   );
@@ -279,20 +303,43 @@ test("narrow Customize keeps draft actions readable when its trigger is icon-onl
 }) => {
   await page.setViewportSize({ width: 320, height: 600 });
   await draft(page, "phone");
-  await version(page, "Raised v2").click();
-  await expect(version(page, "Raised v2")).toBeInViewport({ ratio: 1 });
+  await selectVersion(page, "Raised v2");
+  const trigger = versionSet(page);
+  await expect(trigger).toBeInViewport({ ratio: 1 });
   const dialog = await openHostDialog(page, "phone");
   await dialog.getByRole("textbox", { name: "Name", exact: true }).press("F6");
-  const expectFocus = async (label: string) => {
-    if (label !== "Original") await page.keyboard.press("Tab");
-    await expect(version(page, label)).toBeFocused();
-    await expect(version(page, label)).toBeInViewport({ ratio: 1 });
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press("Enter");
+  const list = page.getByRole("listbox", { name: "Version set", exact: true });
+  await expect(list).toBeFocused();
+  const highlight = async (key: string, name: string) => {
+    await page.keyboard.press(key);
+    const option = list.getByRole("option", { name, exact: true });
+    await expect(option).toBeInViewport({ ratio: 1 });
+    const id = await option.getAttribute("id");
+    if (!id) throw new Error("Missing option ID for " + name);
+    await expect(list).toHaveAttribute("aria-activedescendant", id);
   };
-  await expectFocus("Original");
-  await expectFocus("My draft");
-  await expectFocus("Compact v2");
-  await expectFocus("Compact v3");
-  await expectFocus("Raised v2");
+  await highlight("Home", "Original");
+  await highlight("ArrowDown", "My draft");
+  const labels = await list.getByRole("option").allTextContents();
+  await highlight("ArrowDown", labels[2] ?? "");
+  await highlight("ArrowDown", labels[3] ?? "");
+  await highlight("End", labels.at(-1) ?? "");
+  await highlight("ArrowUp", labels.at(-2) ?? "");
+  await highlight("m", "My draft");
+  const selected = list.getByRole("option", { selected: true });
+  await expect(selected).toHaveAccessibleName("Raised v2");
+  await expect(list.getByRole("option", { name: "My draft", exact: true })).not.toHaveCSS(
+    "background-color",
+    await selected.evaluate((node) => getComputedStyle(node).backgroundColor),
+  );
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expectVersion(page, "Raised v2");
+  await expect(dialog.getByRole("button", { name: "Save host" })).toContainClass(
+    "pg-button-v2-raised",
+  );
   await (await expectDraft(page, 2)).click();
   const panel = page.getByRole("region", { name: "Applied changes" });
   await Promise.all(
@@ -304,7 +351,6 @@ test("narrow Customize keeps draft actions readable when its trigger is icon-onl
 
 test("browser Back and Forward restore the sample and its version set", async ({ page }) => {
   const samples = page.getByRole("group", { name: "Sample data", exact: true });
-  const sets = page.getByRole("group", { name: "Version set", exact: true });
   const add = workspace(page).getByRole("button", { name: "Add host", exact: true });
   const expectView = async (sample: "Studio" | "Ten hosts") => {
     const inStudio = sample === "Studio";
@@ -314,19 +360,17 @@ test("browser Back and Forward restore the sample and its version set", async ({
         : "/design-gallery.html?set=raised-v2#lab/app/ten-hosts",
     );
     await expect(samples.getByRole("button", { pressed: true })).toHaveAccessibleName(sample);
-    await expect(sets.getByRole("button", { pressed: true })).toHaveAccessibleName(
-      inStudio ? "Compact v2" : "Raised v2",
-    );
+    await expectVersion(page, inStudio ? "Compact v2" : "Raised v2");
     await expect(add).toContainClass(inStudio ? "pg-button-v2-compact" : "pg-button-v2-raised", {
       timeout: 30_000,
     });
   };
 
   await page.goto(studio);
-  await version(page, "Compact v2").click();
+  await selectVersion(page, "Compact v2");
   await expectView("Studio");
   await samples.getByRole("button", { name: "Ten hosts", exact: true }).click();
-  await version(page, "Raised v2").click();
+  await selectVersion(page, "Raised v2");
   await expectView("Ten hosts");
   await page.goBack();
   await expectView("Studio");
@@ -336,20 +380,17 @@ test("browser Back and Forward restore the sample and its version set", async ({
 
 test("Original stays selected when switching samples with a nonempty draft", async ({ page }) => {
   await draft(page);
-  const original = version(page, "Original");
-  await original.click();
-  await expect(original).toHaveAttribute("aria-pressed", "true");
+  await selectVersion(page, "Original");
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await expect(page).toHaveURL(studio);
   await expect(workspace(page).getByRole("tab", { name: /Search review/u })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(original).toHaveAttribute("aria-pressed", "true");
-  await expect(version(page, "My draft")).toHaveAttribute("aria-pressed", "false");
+  await expectVersion(page, "Original");
   await expectDraft(page, 2);
   const dialog = await openHostDialog(page, "desktop");
   await radii(dialog, "--tm-radius", "--tm-radius-lg");
-  await version(page, "My draft").click();
+  await selectVersion(page, "My draft");
   await radii(dialog, "--tm-radius-sm", "--tm-radius-xl");
 });
 
@@ -357,11 +398,10 @@ test("a shared version set survives a delayed sample switch without saving prefe
   page,
 }) => {
   await page.goto("/design-gallery.html?set=raised-v2#lab/app/ten-hosts");
-  const raised = version(page, "Raised v2");
-  await expect(raised).toHaveAttribute("aria-pressed", "true");
+  await expectVersion(page, "Raised v2");
   await expect(page).toHaveURL("/design-gallery.html?set=raised-v2#lab/app/ten-hosts");
   await expectDraft(page, 0);
-  await expect(version(page, "My draft")).toHaveCount(0);
+  await expectNoDraftOption(page);
   const add = workspace(page).getByRole("button", { name: "Add host", exact: true });
   await expect(add).toContainClass("pg-button-v2-raised", { timeout: 30_000 });
   const samples = page.getByRole("group", { name: "Sample data", exact: true });
@@ -369,15 +409,15 @@ test("a shared version set survives a delayed sample switch without saving prefe
   const launch = await delaySample(page);
   await samples.getByRole("button", { name: "Studio", exact: true }).click();
   await expect(page).toHaveURL("/design-gallery.html?set=raised-v2#lab/app/studio");
-  await expect(raised).toHaveAttribute("aria-pressed", "true");
-  await version(page, "Compact v3").click();
+  await expectVersion(page, "Raised v2");
+  await selectVersion(page, "Compact v3");
   await expect(page).toHaveURL("/design-gallery.html?set=compact-v3#lab/app/studio");
   await launch();
   await expect(add).toContainClass("pg-button-v3-compact");
   await expect(add).not.toContainClass("pg-button-v2-raised");
   expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
   await expectDraft(page, 0);
-  await version(page, "Original").click();
+  await selectVersion(page, "Original");
   await expect(page).toHaveURL(studio);
   await expect(add).not.toContainClass("pg-button-v3-compact");
   expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
@@ -386,8 +426,8 @@ test("a shared version set survives a delayed sample switch without saving prefe
 test("an untouched Studio launch gives the terminal keyboard focus", async ({ page }) => {
   await page.goto(studio);
   await expect(terminal(page)).toBeFocused({ timeout: 30_000 });
-  await expect(version(page, "Original")).toHaveAttribute("aria-pressed", "true");
-  await expect(version(page, "My draft")).toHaveCount(0);
+  await expectVersion(page, "Original");
+  await expectNoDraftOption(page);
   await expect(page.getByRole("button", { name: "Preview", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Changes (0)", exact: true })).toHaveCount(0);
   await expectDraft(page, 0);
@@ -413,14 +453,11 @@ for (const layout of ["desktop", "phone"] as const) {
       const standard = layout === "phone" ? "0px" : "--tm-radius-lg";
       await radii(dialog, "--tm-radius-sm", custom);
       await name.press("F6");
-      await expect(version(page, "Original")).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(version(page, "My draft")).toBeFocused();
+      await expect(versionSet(page)).toBeFocused();
+      await expectVersion(page, "My draft");
 
       const chooseSet = async (label: string, slug: string, style: string) => {
-        const set = version(page, label);
-        await set.click();
-        await expect(set).toHaveAttribute("aria-pressed", "true");
+        await selectVersion(page, label);
         await expect(page).toHaveURL(`/design-gallery.html?set=${slug}#lab/app/ten-hosts`);
         await expect(save).toContainClass(style);
         await expect(dialog).toContainClass("pg-dialog-v2-roomy");
@@ -432,15 +469,13 @@ for (const layout of ["desktop", "phone"] as const) {
       await chooseSet("Compact v3", "compact-v3", "pg-button-v3-compact");
       await chooseSet("Raised v2", "raised-v2", "pg-button-v2-raised");
 
-      await version(page, "My draft").click();
+      await selectVersion(page, "My draft");
       await expect(page).toHaveURL(tenHosts);
-      await expect(version(page, "My draft")).toHaveAttribute("aria-pressed", "true");
       await expect(save).not.toHaveClass(/\bpg-button-/u);
       await expect(dialog).not.toContainClass("pg-dialog-v2-roomy");
       await radii(dialog, "--tm-radius-sm", custom);
       await expectSameForm();
-      await version(page, "Original").click();
-      await expect(version(page, "Original")).toHaveAttribute("aria-pressed", "true");
+      await selectVersion(page, "Original");
       await radii(dialog, "--tm-radius", standard);
       await expectSameForm();
       if (layout === "phone") {
@@ -453,32 +488,42 @@ for (const layout of ["desktop", "phone"] as const) {
     });
 
     test("activating Original during launch keeps keyboard focus", async ({ page }) => {
-      const original = version(page, "Original");
+      const trigger = versionSet(page);
       const launch = await delaySample(page);
       await page.goto(studio, { waitUntil: "domcontentloaded" });
-      await expect(original).toBeFocused();
-      await page.keyboard.press(layout === "desktop" ? "Enter" : "Space");
-      await expect(original).toHaveAttribute("aria-pressed", "true");
+      await expect(trigger).toBeFocused();
+      const activate = layout === "desktop" ? "Enter" : "Space";
+      await page.keyboard.press(activate);
+      const list = page.getByRole("listbox", { name: "Version set", exact: true });
+      await expect(list).toBeFocused();
+      await expect(list.getByRole("option", { selected: true })).toHaveAccessibleName("Original");
+      await page.keyboard.press(activate);
+      await expectVersion(page, "Original");
+      await expect(trigger).toBeFocused();
       await launch();
-      await expect(original).toBeFocused();
+      await expect(trigger).toBeFocused();
       await page.keyboard.press("Tab");
-      await expect(version(page, "Compact v2")).toBeFocused();
+      await expect(page.getByRole("button", { name: "Customize", exact: true })).toBeFocused();
     });
 
     test("delayed launch respects Tab and F6", async ({ page }) => {
-      const original = version(page, "Original");
-      const compact = version(page, "Compact v2");
+      const trigger = versionSet(page);
+      const customize = page.getByRole("button", { name: "Customize", exact: true });
       const launch = await delaySample(page);
       await page.goto(studio, { waitUntil: "domcontentloaded" });
-      await expect(original).toBeFocused();
+      await expect(trigger).toBeFocused();
       await page.keyboard.press("Tab");
-      await expect(compact).toBeFocused();
+      await expect(customize).toBeFocused();
       await launch();
-      await expect(compact).toBeFocused();
+      await expect(customize).toBeFocused();
       await page.keyboard.press("F6");
       await expect(terminal(page)).toBeFocused();
       await page.keyboard.press("F6");
-      await expect(original).toBeFocused();
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press("F6");
+      await expect(terminal(page)).toBeFocused();
+      await page.keyboard.press("F6");
+      await expect(trigger).toBeFocused();
       await page.getByRole("button", { name: "Return to workspace" }).click();
       await expect(terminal(page)).toBeFocused();
     });
@@ -490,15 +535,9 @@ for (const layout of ["desktop", "phone"] as const) {
       await expect(terminal(page)).toBeFocused({ timeout: 30_000 });
       const loadHosts = await delaySample(page);
       await page.getByRole("button", { name: "Ten hosts", exact: true }).press("Enter");
-      const tabTo = async (name: string) => {
-        await page.keyboard.press("Tab");
-        await expect(version(page, name)).toBeFocused();
-      };
-      await tabTo("Original");
-      await tabTo("My draft");
-      await tabTo("Compact v2");
-      await tabTo("Compact v3");
-      await tabTo("Raised v2");
+      await page.keyboard.press("Tab");
+      await expect(versionSet(page)).toBeFocused();
+      await expectVersion(page, "My draft");
       await page.keyboard.press("Tab");
       const customize = await expectDraft(page, 1);
       await expect(customize).toBeFocused();
@@ -572,9 +611,9 @@ test("phone dialogs retain their full-viewport corners in Original and My draft"
   await draft(page, "phone");
   const dialog = await openHostDialog(page, "phone");
   await expect(dialog).toHaveCSS("border-radius", "0px");
-  await version(page, "Original").click();
+  await selectVersion(page, "Original");
   await expect(dialog).toHaveCSS("border-radius", "0px");
-  await version(page, "My draft").click();
+  await selectVersion(page, "My draft");
   await expect(dialog).toHaveCSS("border-radius", "0px");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
@@ -586,7 +625,7 @@ test("F6 closes Customize and restores the edited field on a short phone", async
   const name = dialog.getByRole("textbox", { name: "Name", exact: true });
   await name.fill("Sample machine");
   await name.press("F6");
-  await expect(version(page, "Original")).toBeFocused();
+  await expect(versionSet(page)).toBeFocused();
   const customize = await expectDraft(page, 2);
   const revert = page.getByRole("button", { name: "Revert Button" });
   await customize.click();

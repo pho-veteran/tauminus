@@ -96,16 +96,16 @@ When `source.ready` is false, the compact flow's “Next: destination” gets
 cannot tell you whether a host is connected. Return the links and explanation
 only. Recheck `git status --short` against the starting state.
 
-## Review a named set in one click
+## Compare named sets in App Preview
 
 Open [Compact v2 in Studio](http://localhost:1420/design-gallery.html?set=compact-v2#lab/app/studio)
 or [Raised v2 in Ten hosts](http://localhost:1420/design-gallery.html?set=raised-v2#lab/app/ten-hosts)
 on the dev server. Substitute the printed origin if needed. Under **Sample data**,
-choose **Ten hosts** and open **Add host**. Under **Version set**, switch
-between **Compact v2**, **Compact v3** and **Raised v2**. Compare the button
-spacing and shadow in the same open form. All three use the roomy Dialog.
-Choose **Original** to compare both controls with the product. Reselect the
-set under review before copying the URL.
+choose **Ten hosts** and open **Add host**. Open **Version set** and choose
+**Compact v2**. Reopen the list to try **Compact v3** and **Raised v2**.
+Compare button spacing and shadow in the same open form. All three use the
+roomy Dialog. Choose **Original** to compare both controls with the product.
+Reselect the set under review before copying the URL.
 
 ## Try a longer label and compare compact spacing
 
@@ -149,10 +149,12 @@ Tab presses.
    validation independently of the appearance settings. Let the login lookup
    finish before comparing the form. Its temporary key-file hint can disappear
    even if you leave focus on Name.
-   Press F6 and check the outline on **Original**. Press Enter to see the
-   product, then Tab and Enter to restore **My draft**. Press F6 to refocus
-   Name. Repeat using **Return to workspace** for the last step. Compare
-   computed radii with the [token values](../apps/desktop/src/design/tokens.css)
+   Press F6. Check that **Version set** has a visible focus outline and
+   shows **My draft**. Press Enter, Home and Enter to choose **Original**.
+   Reopen the list, type `my` and press Enter to restore **My draft**.
+   Press F6 from the selector to refocus Name. Repeat the comparison,
+   using **Return to workspace** for the last step. Compare the computed
+   radii with the [token values](../apps/desktop/src/design/tokens.css)
    below. Check the same input, value, sidebar selection and the form's own
    labels and availability. Do not submit.
 5. Press F6, open **Customize** and choose **Revert Button**. Check the
@@ -177,10 +179,10 @@ same code, compare separate revisions before proposing a new default.
 ## Propose a change to Add project on a host
 
 Open **HostRow** (`#lab/host-row`) and follow its link to **Ten hosts**.
-The gallery's dev-box is only a menu sample. On desktop, press F6 to leave
-the terminal, then Tab to **This computer** in Hosts and projects. Move down
-to dev-box, press Shift+F10, find “Add project…” and press Escape. Check
-focus returns to dev-box.
+The gallery's dev-box is only a menu sample. On desktop, press F6 to move
+from the terminal to **Version set**. Tab through the toolbar to **This computer**
+in Hosts and projects. Move down to dev-box, press Shift+F10, find
+“Add project…” and press Escape. Check that focus returns to dev-box.
 At phone width, open Hosts and choose **More actions for dev-box**.
 Find “Add project…” in the sheet. If the Close tooltip is showing, press
 Escape to dismiss it first. Escape in the sheet returns to the actions button.

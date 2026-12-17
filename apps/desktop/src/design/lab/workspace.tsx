@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
-import { Button } from "../index.ts";
+import { Button, Select } from "../index.ts";
 import { ArrowLeft } from "../icons.tsx";
 import { fromFile, setAppearance, type Draft } from "./draft.ts";
 import { useVersions } from "./versions.ts";
@@ -69,24 +69,6 @@ export async function mountWorkspace(root: HTMLElement) {
   }
 }
 
-function revealSelection(list: HTMLDivElement | null) {
-  if (!list) return undefined;
-  const reveal = () => {
-    const target = list.querySelector(":focus") ?? list.querySelector('[aria-pressed="true"]');
-    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  };
-  list.addEventListener("focusin", reveal);
-  const resize = new ResizeObserver(reveal);
-  resize.observe(list);
-  const change = new MutationObserver(reveal);
-  change.observe(list, { childList: true, subtree: true, attributeFilter: ["aria-pressed"] });
-  return () => {
-    list.removeEventListener("focusin", reveal);
-    resize.disconnect();
-    change.disconnect();
-  };
-}
-
 export function Workspace({
   studio,
   switchSample,
@@ -116,7 +98,10 @@ export function Workspace({
   const loading = choice && pendingSets.has(choice);
   const missing = choice && !selected && !loading;
   const frame = useRef<HTMLIFrameElement>(null);
-  const original = useRef<HTMLButtonElement>(null);
+  const selector = useRef<HTMLDivElement>(null);
+  // Select highlights an index. Keep the open menu's order as files arrive.
+  const [openOrder, setOpenOrder] = useState<string[]>();
+  const slugs = openOrder ?? sets.keys();
   const previous = useRef<HTMLElement | null>(null);
   const toolbarFocus = useRef<HTMLElement | null>(null);
 
@@ -125,11 +110,16 @@ export function Workspace({
     if (doc) setAppearance(doc, appearance, setNotice);
   }
 
-  const resume = useCallback(() => {
+  const dismissSelector = useCallback(() => {
+    selector.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.click();
     toolbarFocus.current = null;
+  }, []);
+
+  const resume = useCallback(() => {
+    dismissSelector();
     if (previous.current?.isConnected) previous.current.focus();
     else frame.current?.contentWindow?.focus();
-  }, []);
+  }, [dismissSelector]);
 
   useEffect(() => {
     const doc = frame.current?.contentDocument;
@@ -146,7 +136,7 @@ export function Workspace({
     window.addEventListener("keydown", returnKey);
     // A failed handoff has already focused Customize so Escape can dismiss it.
     if (!toolbarFocus.current) {
-      original.current?.focus();
+      selector.current?.querySelector("button")?.focus();
       toolbarFocus.current = null;
     }
     return () => window.removeEventListener("keydown", returnKey);
@@ -188,35 +178,40 @@ export function Workspace({
             </Button>
           </div>
         </div>
-        <div className="lab-sets">
+        <div
+          className="lab-sets"
+          ref={selector}
+          onFocus={(event) => {
+            if (event.target.getAttribute("role") === "listbox")
+              setOpenOrder([...sets.keys(), ...pendingSets]);
+          }}
+          onBlur={(event) => {
+            if (event.target.getAttribute("role") === "listbox") setOpenOrder(undefined);
+          }}
+        >
           <strong>Version set</strong>
-          <div ref={revealSelection} className="lab-toggle" role="group" aria-label="Version set">
-            <Button ref={original} aria-pressed={!selected && !custom} onClick={() => choose("")}>
-              Original
-            </Button>
-            {hasDraft && (
-              <Button aria-pressed={custom} onClick={() => choose(null)}>
-                My draft
-              </Button>
-            )}
-            {Array.from(sets, ([slug, entries]) => {
-              const label = slug.charAt(0).toUpperCase() + slug.slice(1).replaceAll("-", " ");
-              const details = Object.entries(entries)
-                .map(([family, id]) => family + " " + id)
-                .join(", ");
-              return (
-                <Button
-                  key={slug}
-                  aria-pressed={choice === slug}
-                  aria-description={details}
-                  data-tip={details}
-                  onClick={() => choose(slug)}
-                >
-                  {label}
-                </Button>
-              );
-            })}
-          </div>
+          <Select
+            aria-label="Version set"
+            describeValue
+            value={loading || missing ? undefined : custom ? "@draft" : choice || "@original"}
+            placeholder={loading ? "Loading…" : "Original"}
+            options={[
+              { value: "@original", label: "Original" },
+              ...(hasDraft ? [{ value: "@draft", label: "My draft" }] : []),
+              ...Array.from(slugs, (slug) => {
+                const label = slug.charAt(0).toUpperCase() + slug.slice(1).replaceAll("-", " ");
+                return {
+                  value: slug,
+                  label: slug === "original" || slug === "my-draft" ? label + " (set)" : label,
+                  disabled: !sets.has(slug),
+                  reason: pendingSets.has(slug) ? "Loading…" : "Unavailable",
+                };
+              }),
+            ]}
+            onChange={(value) =>
+              choose(value === "@draft" ? null : value === "@original" ? "" : value)
+            }
+          />
         </div>
         {children}
         <Button variant="ghost" kbd="F6" aria-label="Return to workspace" onClick={resume}>
@@ -257,13 +252,7 @@ export function Workspace({
           apply();
           const doc = frame.current?.contentDocument;
           previous.current = null;
-          doc?.addEventListener(
-            "pointerdown",
-            () => {
-              toolbarFocus.current = null;
-            },
-            true,
-          );
+          doc?.addEventListener("pointerdown", dismissSelector, true);
           doc?.addEventListener("focusin", () => {
             previous.current = doc.querySelector<HTMLElement>(":focus");
             // Only terminal startup competes with the toolbar. Other controls own their focus.
@@ -277,7 +266,7 @@ export function Workspace({
               if (e.key === "F6") {
                 e.preventDefault();
                 e.stopPropagation();
-                original.current?.focus();
+                selector.current?.querySelector("button")?.focus();
               }
             },
             true,
