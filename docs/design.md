@@ -42,8 +42,10 @@ Press `/` outside a text field to search by task, name or path. Use **Filters**
 to narrow results by **Area** or **Access**. From the search box, use the
 arrow keys and Enter to open a result. **Clear filters** resets the query
 and both filters.
-When browsing **All components** without a query or filters, choose **Examples**
-to return to the sidebar groups.
+Choose **Back to playground** above the results to leave **All components**
+and clear the filters. On a component detail page, the same action returns
+to the example you were editing, including changes you have yet to apply.
+A direct link with no previous example returns to **Button**.
 
 Under **Scenarios**, **Unavailable action** (`#lab/button-disabled`) and
 **Saving** (`#lab/saving`) open in **Compare**. Choose **HostRow** (`#lab/host-row`)

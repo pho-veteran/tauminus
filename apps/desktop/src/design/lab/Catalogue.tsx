@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, IconButton, Sheet, TextInput } from "../index.ts";
 import {
   AppMark,
+  ArrowLeft,
   CapturesMark,
   Check,
   ChevronDown,
@@ -259,12 +260,14 @@ export function Catalogue({
   catalogue,
   onRetry,
   route,
+  returnTo,
   open,
   onClose,
 }: {
   catalogue: Data | null | undefined;
   onRetry: () => void;
   route: string;
+  returnTo: string | undefined;
   open: boolean;
   onClose: () => void;
 }) {
@@ -398,16 +401,37 @@ export function Catalogue({
           </Button>
         </div>
       )}
+      {showResults && catalogue && (
+        <Button
+          className="lab-inventory"
+          icon={<ArrowLeft />}
+          onClick={() => {
+            clear();
+            if (returnTo) {
+              onClose();
+              location.hash = returnTo;
+            }
+          }}
+        >
+          Back to playground
+        </Button>
+      )}
       <div className="lab-list" key={showResults ? query + area + scope : "examples"}>
         {showResults && catalogue ? (
           <>
             <div className="lab-row">
               <p role="status">
-                {results.length === 0 ? "No matching components" : results.length + " results"}
+                {results.length === 0
+                  ? "No matching components"
+                  : results.length === 1
+                    ? "1 result"
+                    : results.length + " results"}
               </p>
-              <Button variant="ghost" size="sm" onClick={clear}>
-                {searching ? "Clear filters" : "Examples"}
-              </Button>
+              {searching && (
+                <Button variant="ghost" size="sm" onClick={clear}>
+                  Clear filters
+                </Button>
+              )}
             </div>
             <ul className="lab-results" aria-label="Results">
               {results.map(({ entry, guide, id }, index) => {
@@ -464,7 +488,10 @@ export function Catalogue({
           className="lab-inventory"
           variant="ghost"
           icon={<Layers />}
-          onClick={() => setBrowse(true)}
+          onClick={() => {
+            setBrowse(true);
+            input.current?.focus();
+          }}
         >
           All components ({records.length})
         </Button>
