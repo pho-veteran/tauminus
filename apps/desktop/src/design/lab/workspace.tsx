@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Tauminus contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { Button } from "../index.ts";
 import { ArrowLeft } from "../icons.tsx";
-import { setAppearance, type Draft } from "./draft.ts";
+import { fromFile, setAppearance, type Draft } from "./draft.ts";
+import { useVersions } from "./versions.ts";
 
 function sampleStorage(): Storage {
   const values = new Map<string, string>();
@@ -68,19 +69,52 @@ export async function mountWorkspace(root: HTMLElement) {
   }
 }
 
+function revealSelection(list: HTMLDivElement | null) {
+  if (!list) return undefined;
+  const reveal = () => {
+    const target = list.querySelector(":focus") ?? list.querySelector('[aria-pressed="true"]');
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+  list.addEventListener("focusin", reveal);
+  const resize = new ResizeObserver(reveal);
+  resize.observe(list);
+  const change = new MutationObserver(reveal);
+  change.observe(list, { childList: true, subtree: true, attributeFilter: ["aria-pressed"] });
+  return () => {
+    list.removeEventListener("focusin", reveal);
+    resize.disconnect();
+    change.disconnect();
+  };
+}
+
 export function Workspace({
   studio,
+  switchSample,
   draft,
+  choice,
+  choose,
   back,
   children,
 }: {
   studio: boolean;
+  switchSample: (studio: boolean) => void;
   draft: Draft;
+  choice: string | null;
+  choose: (choice: string | null) => void;
   back: string;
   children: React.ReactNode;
 }) {
   const [notice, setNotice] = useState("");
-  const [preview, setPreview] = useState(true);
+  const { sets, pendingSets } = useVersions();
+  const selected = choice ? sets.get(choice) : undefined;
+  const hasDraft = Object.keys(draft).length > 0;
+  const custom = choice === null && hasDraft;
+  const appearance = useMemo(
+    () => (selected ? fromFile(selected) : custom ? draft : {}),
+    [selected, custom, draft],
+  );
+  const loading = choice && pendingSets.has(choice);
+  const missing = choice && !selected && !loading;
   const frame = useRef<HTMLIFrameElement>(null);
   const original = useRef<HTMLButtonElement>(null);
   const previous = useRef<HTMLElement | null>(null);
@@ -88,7 +122,7 @@ export function Workspace({
 
   function apply() {
     const doc = frame.current?.contentDocument;
-    if (doc) setAppearance(doc, preview ? draft : {}, setNotice);
+    if (doc) setAppearance(doc, appearance, setNotice);
   }
 
   const resume = useCallback(() => {
@@ -99,8 +133,8 @@ export function Workspace({
 
   useEffect(() => {
     const doc = frame.current?.contentDocument;
-    if (doc) setAppearance(doc, preview ? draft : {}, setNotice);
-  }, [preview, draft]);
+    if (doc) setAppearance(doc, appearance, setNotice);
+  }, [appearance]);
 
   useEffect(() => {
     const returnKey = (e: KeyboardEvent) => {
@@ -110,7 +144,7 @@ export function Workspace({
       }
     };
     window.addEventListener("keydown", returnKey);
-    // A failed handoff has already focused Changes so Escape can dismiss it.
+    // A failed handoff has already focused Customize so Escape can dismiss it.
     if (!toolbarFocus.current) {
       original.current?.focus();
       toolbarFocus.current = null;
@@ -135,7 +169,7 @@ export function Workspace({
           if (e.target instanceof Element) toolbarFocus.current = e.target.closest("button, a");
         }}
         onBlurCapture={(e) => {
-          // Cross-document blur fires before the terminal's focusin and can unmount Changes.
+          // Cross-document blur fires before the terminal's focusin and can unmount Customize.
           if (e.relatedTarget === null && toolbarFocus.current === e.target) e.stopPropagation();
         }}
       >
@@ -143,38 +177,65 @@ export function Workspace({
           <ArrowLeft />
           <span>Back to components</span>
         </a>
-        <strong>Sample data</strong>
-        <div className="lab-toggle" role="group" aria-label="Sample workspace">
-          <Button
-            aria-pressed={studio}
-            onClick={() => {
-              location.hash = "#lab/app/studio";
-            }}
-          >
-            Studio
-          </Button>
-          <Button
-            aria-pressed={!studio}
-            onClick={() => {
-              location.hash = "#lab/app/ten-hosts";
-            }}
-          >
-            Ten hosts
-          </Button>
+        <div className="lab-sample">
+          <strong>Sample data</strong>
+          <div className="lab-toggle" role="group" aria-label="Sample data">
+            <Button aria-pressed={studio} onClick={() => switchSample(true)}>
+              Studio
+            </Button>
+            <Button aria-pressed={!studio} onClick={() => switchSample(false)}>
+              Ten hosts
+            </Button>
+          </div>
         </div>
-        <div className="lab-toggle" role="group" aria-label="Appearance">
-          <Button ref={original} aria-pressed={!preview} onClick={() => setPreview(false)}>
-            Original
-          </Button>
-          <Button aria-pressed={preview} onClick={() => setPreview(true)}>
-            Preview
-          </Button>
+        <div className="lab-sets">
+          <strong>Version set</strong>
+          <div ref={revealSelection} className="lab-toggle" role="group" aria-label="Version set">
+            <Button ref={original} aria-pressed={!selected && !custom} onClick={() => choose("")}>
+              Original
+            </Button>
+            {hasDraft && (
+              <Button aria-pressed={custom} onClick={() => choose(null)}>
+                My draft
+              </Button>
+            )}
+            {Array.from(sets, ([slug, entries]) => {
+              const label = slug.charAt(0).toUpperCase() + slug.slice(1).replaceAll("-", " ");
+              const details = Object.entries(entries)
+                .map(([family, id]) => family + " " + id)
+                .join(", ");
+              return (
+                <Button
+                  key={slug}
+                  aria-pressed={choice === slug}
+                  aria-description={details}
+                  data-tip={details}
+                  onClick={() => choose(slug)}
+                >
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
         </div>
         {children}
         <Button variant="ghost" kbd="F6" aria-label="Return to workspace" onClick={resume}>
           Return to workspace
         </Button>
       </header>
+      {loading && (
+        <div className="lab-notice" role="status">
+          Loading version set “{choice}”…
+        </div>
+      )}
+      {missing && (
+        <div className="lab-notice" role="alert">
+          <span>Version set “{choice}” is unavailable. Showing Original.</span>
+          <Button variant="ghost" size="sm" onClick={() => choose("")}>
+            Dismiss
+          </Button>
+        </div>
+      )}
       {notice && (
         <div className="lab-notice" role={notice.startsWith("Loading") ? "status" : "alert"}>
           <span>{notice}</span>

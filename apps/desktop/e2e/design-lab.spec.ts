@@ -32,6 +32,18 @@ async function expectReferences(scope: Page | Locator, id: keyof typeof tests) {
   );
 }
 
+async function expectDraft(page: Page, size: 0 | 1 | 2) {
+  const customize = page.getByRole("button", { name: "Customize", exact: true });
+  await expect(customize).toBeVisible();
+  const descriptions = [
+    "No components in your draft",
+    "1 component in your draft",
+    "2 components in your draft",
+  ] as const;
+  await expect(customize).toHaveAccessibleDescription(descriptions[size]);
+  return customize;
+}
+
 async function choose(scope: Locator, field: string, option: string) {
   await scope.getByLabel(field, { exact: true }).click();
   await scope.page().getByRole("option", { name: option, exact: true }).click();
@@ -141,7 +153,7 @@ test("All components keeps Back to playground pinned through the last result and
     "aria-current",
     "page",
   );
-  await expect(page.getByRole("button", { name: "Changes (1)" })).toBeVisible();
+  await expectDraft(page, 1);
   await expect(panel.getByLabel("Button corner radius")).toHaveText("--tm-radius-sm");
 });
 
@@ -316,7 +328,7 @@ test("the right preview tries changes locally and its reset removes only that fa
   await choose(panel, "Button corner radius", "--tm-radius-sm");
   await expect(upload(right)).toHaveCSS("border-radius", "4px");
   await expect(upload(left)).toHaveCSS("border-radius", "6px");
-  await expect(page.getByRole("button", { name: "Changes (0)" })).toBeVisible();
+  await expectDraft(page, 0);
   await apply.click();
   await expect(apply).toBeDisabled();
   await components(page).getByRole("link", { name: "Dialog", exact: true }).click();
@@ -330,9 +342,10 @@ test("the right preview tries changes locally and its reset removes only that fa
   await apply.click();
   await page.getByRole("button", { name: "Compare", exact: true }).click();
   await page.getByRole("button", { name: "Reset left" }).click();
-  await expect(page.getByRole("button", { name: "Changes (2)" })).toBeVisible();
+  await expectDraft(page, 2);
   await page.getByRole("button", { name: "Reset right" }).click();
-  await page.getByRole("button", { name: "Changes (1)" }).click();
+  const customize = await expectDraft(page, 1);
+  await customize.click();
   await expect(page.getByRole("button", { name: "Revert Button" })).toBeVisible();
   await expect(panel.getByLabel("Dialog corner radius")).toHaveAttribute(
     "data-value",
@@ -721,7 +734,7 @@ test("a phone can retry the catalogue from Components without losing the draft",
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(panel.getByRole("link", { name: "Test", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Changes (1)" })).toBeVisible();
+  await expectDraft(page, 1);
   await panel.getByRole("button", { name: "Properties" }).click();
   await expect(panel.getByLabel("Button corner radius")).toHaveText("--tm-radius-sm");
 });
@@ -780,8 +793,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(search).toHaveCSS("background-color", fill);
     expect(await search.evaluate(placeholder)).toEqual(hint);
 
-    const changes = page.getByRole("button", { name: "Changes (0)" });
-    await changes.click();
+    const customize = await expectDraft(page, 0);
+    await customize.click();
     const reset = page.getByRole("button", { name: "Reset draft" });
     await expect(reset).toBeDisabled();
     await expect(reset).toHaveAccessibleDescription("The draft is empty");
@@ -790,7 +803,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(reset.getByText("Reset draft")).toHaveCSS("opacity", "1");
     await expect(reset).toHaveCSS("border-style", "dashed");
 
-    await changes.press("Escape");
+    await customize.press("Escape");
     await components(page).getByRole("link", { name: "Unavailable action" }).click();
     const panel = inspector(page);
     const label = panel.getByRole("textbox", { name: "Label" });

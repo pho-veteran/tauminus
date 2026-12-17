@@ -31,7 +31,7 @@ $env:TAUMINUS_E2E_PORT = '15326'
 pnpm --filter @tauminus/desktop test:exports
 pnpm --filter @tauminus/desktop test
 pnpm --filter @tauminus/desktop e2e e2e/design-primitives.spec.ts e2e/tree-menus.spec.ts e2e/scenarios.spec.ts --workers=3 --retries=0
-pnpm --filter @tauminus/desktop e2e 'e2e/design-lab.*\.spec\.ts' e2e/design-studio.spec.ts e2e/design-stories.spec.ts --workers=3 --retries=0
+pnpm --filter @tauminus/desktop e2e 'e2e/design-lab.*\.spec\.ts' e2e/design-studio.spec.ts e2e/design-stories.spec.ts e2e/playground.spec.ts --workers=3 --retries=0
 pnpm --filter @tauminus/desktop build
 ```
 
@@ -82,35 +82,66 @@ a screen reader and record its version, the browser and what it announced.
   with OS reduced motion. Restore normal motion and set **Motion** to
   **Reduced** in the inspector for Right alone. Check that Left still turns.
 - [ ] **HostRow.** In **App Preview**, choose **Ten hosts**. With Home
-  selected under **This computer**, press F6 to leave the terminal. Tab to
-  This computer, then use Down to reach dev-box without changing the Home
-  selection. Use Left to hide cloudops-copilot and Right to restore it. Open the
-  menu with Shift+F10 and press Escape to return focus to dev-box. Verify Home
-  still has `aria-selected="true"`. Check for off-origin requests and sockets
-  from startup through dismissal. Repeat through the HostRow link.
+  selected under **This computer**, press F6 to leave the terminal. Tab
+  through the toolbar to This computer, then use Down to reach dev-box
+  without changing the Home selection. Use Left to hide cloudops-copilot
+  and Right to restore it. Open the menu with Shift+F10 and press Escape
+  to return focus to dev-box. Verify Home still has `aria-selected="true"`.
+  Check for off-origin requests and sockets from startup through dismissal.
+  Repeat through the HostRow link.
 
 ### Check App Preview separately
 
-- [ ] In the inspector, use **Apply to app preview** for Button
-  `--tm-radius-sm` and Dialog `--tm-radius-xl` in the same tab. Open
-  **App Preview**. Check that **Studio** (`#lab/app/studio`) starts with the
+- [ ] Start at `/design-gallery.html#lab`. Check **Customize** in the Lab
+  and in **App Preview**. Expect the accessible description
+  “No components in your draft”. Check that the **Sample data** group
+  contains **Studio** and **Ten hosts**. The **Version set** group should
+  start with **Original** selected, followed by **Compact v2**, **Compact v3**
+  and **Raised v2** in slug order. Check that **My draft** and a standalone
+  **Preview** button are absent. From the workspace, press F6 to focus
+  **Original** and Tab once to reach **Compact v2**.
+- [ ] Open `/design-gallery.html?set=compact-v2#lab/app/studio` and
+  `/design-gallery.html?set=raised-v2#lab/app/ten-hosts` separately. Each
+  should open the requested sample with the named set active. Switch sets
+  in one click. Compare Button and Dialog with the [set files](../apps/desktop/playground/README.md#try-a-version-set-in-one-click).
+  Switch samples and refresh. Check that the new sample and selected set
+  survive in the URL, the draft stays empty and selecting a set writes
+  nothing to files or `localStorage`.
+- [ ] Select **Original**. Check baseline styles and removal of `set`.
+  Try an unknown slug. Expect an alert and the original styles. Select
+  **Original** to clear the alert and the query parameter. Confirm that
+  `?set=compact-v2#lab/button` leaves the component example unchanged.
+  In App Preview, try `?set=raised-v2&draft=file` before the hash. Only
+  the named set should load. Try `?draft=file` alone, then refresh and
+  check that the file loaded only once.
+- [ ] Start fresh in the Lab. In the inspector, use **Apply to app preview**
+  for Button `--tm-radius-sm`, then Dialog `--tm-radius-xl` in the same tab.
+  Check that **Customize** describes “1 component in your draft”, then
+  “2 components in your draft”. Open **App Preview**. Check that **Studio**
+  (`#lab/app/studio`) starts with the
   [seeded agent workspaces](../apps/desktop/e2e/fixtures/studio.ts). Select
-  **Query log** on desktop and switch between **Original** and **Preview**.
+  **Query log** on desktop and switch between **Original** and **My draft**.
   Check that the tab and its content survive. On a phone, open **Agents**,
   select **NLP on gpu-lab**, then open **More → Files**. Look for
   `metrics.json` and return to **Hosts**.
 - [ ] Choose **Ten hosts** (`#lab/app/ten-hosts`), then **Studio** to switch
-  back. Check that only the workspace reloads and **Changes (2)** survives
-  each switch. Return to **Ten hosts** for the following checks.
+  back. Check that only the workspace reloads and **My draft** stays
+  selected. Return to **Ten hosts** and choose **Compact v3**. Check that
+  **Customize** still describes “2 components in your draft”. Select
+  **My draft**. Confirm that both radii return and `set` leaves the URL.
 - [ ] On desktop, leave Home selected, focus dev-box, then open
   Add host and type `Sample machine` in Name. Press F6 to focus Original.
-  Activate Original, switch back to Preview and press F6 to return to Name.
+  Press Enter, Tab once to **My draft**, then Enter and F6 to return to Name.
   Repeat the round trip. Compare computed radii to the token values and check
   that the same dialog DOM node, input value, selected Home project and app
   instance survive.
 - [ ] Try **Return to workspace** as an alternative to the second F6. Edit
-  the name, then use **Changes (2) → Revert Button**. Confirm the Dialog
-  edit remains. Use **Changes (1) → Reset draft** and check baseline styles.
+  the name, then use **Customize → Revert Button**. Confirm that Dialog
+  remains and the description reads “1 component in your draft”. Choose
+  **Raised v2**, then set **Customize → Button version** to **v2 / compact**.
+  Check that **My draft** becomes active with two components and the
+  Dialog radius intact. Use **Reset draft**. Check baseline styles, the absence of
+  **My draft** and the description “No components in your draft”.
   Choose **Back to components**, reapply both radii and use **Reset right**
   on Button. Check that only the Dialog radius remains. Reload the page and
   open a clean app with no draft or changed preferences. Check that no native

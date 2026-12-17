@@ -8,6 +8,10 @@ export const drafts = import.meta.glob<string>("../../../playground/draft.json",
   query: "?raw",
   import: "default",
 });
+export const sets = import.meta.glob<string>("../../../playground/sets/*.json", {
+  query: "?raw",
+  import: "default",
+});
 export const styles = import.meta.glob<string>("../../../playground/overrides.css", {
   query: "?inline",
   import: "default",

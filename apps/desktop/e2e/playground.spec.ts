@@ -10,6 +10,7 @@ const pane = (page: Page, side: "Left" | "Right") =>
   page.getByTitle(side + " preview", { exact: true }).contentFrame();
 
 const tenHosts = "/design-gallery.html#lab/app/ten-hosts";
+const versionSet = (page: Page) => page.getByRole("group", { name: "Version set", exact: true });
 const appliedChanges = (page: Page) =>
   page.getByRole("region", { name: "Applied changes", exact: true });
 
@@ -43,6 +44,23 @@ async function choose(scope: Page | Locator, field: string, option: string) {
   await trigger.page().getByRole("option", { name: option, exact: true }).click();
 }
 
+async function expectDraft(page: Page, size: 0 | 1 | 2) {
+  const customize = button(page, "Customize");
+  await expect(customize).toBeVisible();
+  const descriptions = [
+    "No components in your draft",
+    "1 component in your draft",
+    "2 components in your draft",
+  ] as const;
+  await expect(customize).toHaveAccessibleDescription(descriptions[size]);
+  return customize;
+}
+
+async function openCustomize(page: Page, count: 0 | 1 | 2) {
+  const customize = await expectDraft(page, count);
+  await customize.click();
+}
+
 async function expectOriginal(control: Locator) {
   await expect(control).toBeVisible();
   await expect(control).not.toHaveClass(/\bpg-(?:button|dialog)-v\d+-/u);
@@ -74,6 +92,133 @@ async function preview(page: Page) {
 // The first App Preview launch can include Vite's workspace dependency optimization.
 test.describe.configure({ timeout: 120_000 });
 
+test("a named set link survives refresh and switching samples without creating a draft", async ({
+  page,
+}) => {
+  const studio = "/design-gallery.html?set=compact-v2#lab/app/studio";
+  await page.goto(studio);
+  const sets = versionSet(page);
+  const samples = page.getByRole("group", { name: "Sample data", exact: true });
+  await expect(sets.getByRole("button")).toContainText([
+    "Original",
+    "Compact v2",
+    "Compact v3",
+    "Raised v2",
+  ]);
+  await expect(button(page, "Preview")).toHaveCount(0);
+  await expect(button(samples, "Studio")).toHaveAttribute("aria-pressed", "true");
+  const app = page.getByTitle("App Preview", { exact: true }).contentFrame();
+  async function expectCompact() {
+    await expect(button(sets, "Compact v2")).toHaveAttribute("aria-pressed", "true");
+    await expectDraft(page, 0);
+    const { dialog, save } = await openHost(page);
+    await expect(save).toContainClass("pg-button-v2-compact");
+    await expect(dialog).toContainClass("pg-dialog-v2-roomy");
+    return { dialog, save };
+  }
+  await expect(app.getByRole("tab", { name: /Search review/u })).toBeVisible({ timeout: 30_000 });
+  await expectCompact();
+  await expect(page).toHaveURL(studio);
+  await page.reload();
+  await expectCompact();
+
+  await button(samples, "Ten hosts").click();
+  await expect(page).toHaveURL("/design-gallery.html?set=compact-v2#lab/app/ten-hosts");
+  await expect(button(samples, "Ten hosts")).toHaveAttribute("aria-pressed", "true");
+  const hosts = app.getByRole("tree", { name: "Hosts and projects" });
+  await expect(hosts.locator('[role="treeitem"][aria-level="1"]')).toHaveCount(10);
+  const { dialog, save } = await expectCompact();
+  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
+  await button(sets, "Original").click();
+  await expect(page).toHaveURL(tenHosts);
+  await expectOriginal(save);
+  await expectOriginal(dialog);
+});
+
+test("a named set takes priority over a file handoff and keeps My draft separate", async ({
+  page,
+}) => {
+  await serveDraft(page, '{"Button":"v2/compact"}');
+  await page.goto("/design-gallery.html?set=raised-v2&draft=file#lab/app/ten-hosts");
+  const sets = versionSet(page);
+  const mine = button(sets, "My draft");
+  await expect(page).toHaveURL("/design-gallery.html?set=raised-v2#lab/app/ten-hosts");
+  await expect(button(sets, "Raised v2")).toHaveAttribute("aria-pressed", "true");
+  await expect(mine).toHaveCount(0);
+  const { dialog, save } = await openHost(page);
+  await expect(save).toContainClass("pg-button-v2-raised");
+  await expect(dialog).toContainClass("pg-dialog-v2-roomy");
+  const expectSameName = await fillHostName(dialog);
+
+  await openCustomize(page, 0);
+  await choose(appliedChanges(page), "Button version", "v2 / compact");
+  await expectDraft(page, 1);
+  await expect(mine).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(tenHosts);
+  await expect(save).toContainClass("pg-button-v2-compact");
+  await expectOriginal(dialog);
+
+  await button(sets, "Compact v3").click();
+  await expect(button(sets, "Compact v3")).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL("/design-gallery.html?set=compact-v3#lab/app/ten-hosts");
+  await expect(save).toContainClass("pg-button-v3-compact");
+  await expect(dialog).toContainClass("pg-dialog-v2-roomy");
+  await expectDraft(page, 1);
+  await mine.click();
+  await expect(mine).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(tenHosts);
+  await expect(save).toContainClass("pg-button-v2-compact");
+  await expectOriginal(dialog);
+  await expectSameName();
+});
+
+test("a set link outside App Preview leaves the component example unchanged", async ({ page }) => {
+  await page.goto("/design-gallery.html?set=compact-v2#lab/button");
+  await expectDraft(page, 0);
+  await expect(page.getByLabel("Button version", { exact: true })).toHaveText("Original");
+  await expectOriginal(button(pane(page, "Right"), "Upload"));
+});
+
+test("an unavailable set file leaves the workspace and other sets usable", async ({ page }) => {
+  await page.route("**/playground/sets/compact-v2.json*", (route) =>
+    route.fulfill({ status: 404 }),
+  );
+  await page.goto("/design-gallery.html?set=compact-v2#lab/app/ten-hosts");
+  const sets = versionSet(page);
+  await expect(page.getByRole("alert")).toContainText("Showing Original");
+  await expect(button(sets, "Original")).toHaveAttribute("aria-pressed", "true");
+  const { dialog, save } = await openHost(page);
+  await expectOriginal(save);
+  await button(sets, "Raised v2").click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(save).toContainClass("pg-button-v2-raised");
+  await expect(dialog).toContainClass("pg-dialog-v2-roomy");
+});
+
+test("an empty set reports a broken link instead of applying the file draft", async ({ page }) => {
+  await serveDraft(page);
+  await page.goto("/design-gallery.html?set=&draft=file#lab/app/ten-hosts");
+  await expect(page.getByRole("alert")).toContainText("Showing Original");
+  await expectDraft(page, 0);
+  await expect(button(versionSet(page), "Original")).toHaveAttribute("aria-pressed", "true");
+  await button(versionSet(page), "Original").click();
+  await expect(page).toHaveURL(tenHosts);
+});
+
+test("an unsupported version set can be cleared with Original", async ({ page }) => {
+  await page.goto("/design-gallery.html?set=missing#lab/app/ten-hosts");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("missing");
+  await expect(alert).toContainText("Original");
+  await button(versionSet(page), "Original").click();
+  await expect(alert).toHaveCount(0);
+  await expect(page).toHaveURL(tenHosts);
+  await expectDraft(page, 0);
+  const { dialog, save } = await openHost(page);
+  await expectOriginal(save);
+  await expectOriginal(dialog);
+});
+
 test("the version picker tries sibling variants and versions only in Right", async ({ page }) => {
   await page.goto(lab);
   await button(page, "Compare").click();
@@ -90,7 +235,7 @@ test("the version picker tries sibling variants and versions only in Right", asy
     await expect(right).toContainClass(marker);
     await expectOriginal(left);
     await expect(apply).toBeEnabled();
-    await expect(button(page, "Changes (0)")).toBeVisible();
+    await expectDraft(page, 0);
   }
   await tryVersion("v2 / compact", "pg-button-v2-compact");
   await tryVersion("v2 / raised", "pg-button-v2-raised");
@@ -136,14 +281,14 @@ for (const width of [1200, 390]) {
       await expect(right.getByRole("status", { name: "Actions" })).toHaveText("Actions 2");
     }
 
-    await button(page, "Changes (0)").click();
+    await openCustomize(page, 0);
     await button(page, "Load file draft").click();
-    await expect(button(page, "Changes (2)")).toBeVisible();
+    await expectDraft(page, 2);
     await expectPanes();
     await expect(publish).toContainClass("pg-button-v2-compact");
 
     await button(page, "Reset draft").click();
-    await expect(button(page, "Changes (0)")).toBeVisible();
+    await expectDraft(page, 0);
     await expectPanes();
     await expectOriginal(publish);
   });
@@ -157,7 +302,7 @@ test("reapplying Button keeps Dialog and toggling Original preserves the same in
   await choose(page, "Button version", "v2 / compact");
   await choose(page, "Button corner radius", "--tm-radius-sm");
   await apply.click();
-  await expect(button(page, "Changes (1)")).toBeVisible();
+  await expectDraft(page, 1);
 
   await page.getByRole("link", { name: "Dialog", exact: true }).click();
   await button(page, "Compare").click();
@@ -169,7 +314,7 @@ test("reapplying Button keeps Dialog and toggling Original preserves the same in
   await button(right, "Open dialog").click();
   await expect(right.getByRole("dialog")).toContainClass("pg-dialog-v2-roomy");
   await apply.click();
-  await expect(button(page, "Changes (2)")).toBeVisible();
+  await expectDraft(page, 2);
 
   await page.getByRole("link", { name: "Button", exact: true }).click();
   await choose(page, "Button version", "v3 / compact");
@@ -180,7 +325,7 @@ test("reapplying Button keeps Dialog and toggling Original preserves the same in
   await expect(first.dialog).toContainClass("pg-dialog-v2-roomy");
   await page.getByRole("link", { name: "Back to components" }).click();
   await apply.click();
-  await expect(button(page, "Changes (2)")).toBeVisible();
+  await expectDraft(page, 2);
 
   const { dialog, save } = await preview(page);
   await expect(save).toContainClass("pg-button-v3-compact");
@@ -193,19 +338,20 @@ test("reapplying Button keeps Dialog and toggling Original preserves the same in
   await expectOriginal(dialog);
   await expect(save).toHaveCSS("border-radius", "6px");
   await expectSameName();
-  await button(page, "Preview").click();
+  await button(versionSet(page), "My draft").click();
   await expect(save).toContainClass("pg-button-v3-compact");
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
   await expectSameName();
 
-  await button(page, "Changes (2)").click();
+  await openCustomize(page, 2);
   await button(page, "Revert Button").click();
-  await expect(button(page, "Changes (1)")).toBeVisible();
+  await expectDraft(page, 1);
   await expectOriginal(save);
   await expect(save).toHaveCSS("border-radius", "6px");
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
   await button(page, "Reset draft").click();
-  await expect(button(page, "Changes (0)")).toBeVisible();
+  await expectDraft(page, 0);
+  await expect(button(versionSet(page), "My draft")).toHaveCount(0);
   await expectOriginal(dialog);
   await expectOriginal(save);
 });
@@ -218,23 +364,23 @@ test("App Preview changes Button and Dialog independently in the open Add host f
   const expectSameName = await fillHostName(dialog);
   await expectOriginal(save);
   await expectOriginal(dialog);
-  await button(page, "Changes (0)").click();
+  await openCustomize(page, 0);
   const changes = appliedChanges(page);
 
   await choose(changes, "Button version", "v3 / compact");
-  await expect(button(page, "Changes (1)")).toBeVisible();
+  await expectDraft(page, 1);
   await expect(save).toContainClass("pg-button-v3-compact");
   await expectOriginal(dialog);
   await expectSameName();
 
   await choose(changes, "Dialog version", "v2 / roomy");
-  await expect(button(page, "Changes (2)")).toBeVisible();
+  await expectDraft(page, 2);
   await expect(save).toContainClass("pg-button-v3-compact");
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
   await expectSameName();
 
   await choose(changes, "Button version", "Original");
-  await expect(button(page, "Changes (1)")).toBeVisible();
+  await expectDraft(page, 1);
   await expectOriginal(save);
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
   await expectSameName();
@@ -250,16 +396,16 @@ test("Load file draft replaces active selections and reload starts clean", async
   await expect(save).toContainClass("pg-button-v2-raised");
   await expect(save).toHaveCSS("border-radius", "4px");
   await expectOriginal(dialog);
-  await button(page, "Changes (1)").click();
+  await openCustomize(page, 1);
   await button(page, "Load file draft").click();
-  await expect(button(page, "Changes (2)")).toBeVisible();
+  await expectDraft(page, 2);
   await expect(save).toContainClass("pg-button-v2-compact");
   await expect(save).not.toContainClass("pg-button-v2-raised");
   await expect(save).toHaveCSS("border-radius", "6px");
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
 
   await page.reload();
-  await expect(button(page, "Changes (0)")).toBeVisible();
+  await expectDraft(page, 0);
   const clean = await openHost(page);
   await expectOriginal(clean.dialog);
   await expectOriginal(clean.save);
@@ -271,14 +417,14 @@ test("changing only Dialog in App Preview keeps the unapplied Button choice", as
   await choose(page, "Button version", "v2 / raised");
   await expect(upload).toContainClass("pg-button-v2-raised");
   const { dialog, save } = await preview(page);
-  await button(page, "Changes (0)").click();
+  await openCustomize(page, 0);
   await choose(appliedChanges(page), "Dialog version", "v2 / roomy");
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
   await expectOriginal(save);
 
   await page.getByRole("link", { name: "Back to components" }).click();
   await expect(page).toHaveURL(lab);
-  await expect(button(page, "Changes (1)")).toBeVisible();
+  await expectDraft(page, 1);
   await expect(page.getByLabel("Button version", { exact: true })).toHaveText("v2 / raised");
   await expect(upload).toContainClass("pg-button-v2-raised");
   await expect(button(page, "Apply to app preview")).toBeEnabled();
@@ -319,7 +465,7 @@ test("restoring Button takes effect while the Dialog experiment is still loading
 }) => {
   await page.goto(tenHosts);
   const { dialog, save } = await openHost(page);
-  await button(page, "Changes (0)").click();
+  await openCustomize(page, 0);
   const changes = appliedChanges(page);
   await choose(changes, "Button version", "v3 / compact");
   await expect(save).toContainClass("pg-button-v3-compact");
@@ -345,10 +491,10 @@ test("a draft=file link loads the file once and reload starts clean", async ({ p
   await page.goto("/design-gallery.html?draft=file#lab/button");
   const upload = button(pane(page, "Right"), "Upload");
   await expect(page).toHaveURL(lab);
-  await expect(button(page, "Changes (1)")).toBeVisible();
+  await expectDraft(page, 1);
   await expect(upload).toContainClass("pg-button-v3-compact");
   await page.reload();
-  await expect(button(page, "Changes (0)")).toBeVisible();
+  await expectDraft(page, 0);
   await expectOriginal(upload);
 });
 
@@ -357,11 +503,36 @@ test("invalid draft JSON leaves the applied Button intact", async ({ page }) => 
   await page.goto(lab);
   await choose(page, "Button version", "v2 / raised");
   await button(page, "Apply to app preview").click();
-  await button(page, "Changes (1)").click();
+  await openCustomize(page, 1);
   await button(page, "Load file draft").click();
   await expect(page.getByRole("alert")).toContainText("Invalid JSON");
-  await expect(button(page, "Changes (1)")).toBeVisible();
+  await expectDraft(page, 1);
   await expect(button(pane(page, "Right"), "Upload")).toContainClass("pg-button-v2-raised");
+});
+
+test("a newer version set takes priority over a late file draft", async ({ page }) => {
+  await serveDraft(page);
+  await page.goto(tenHosts);
+  const { save } = await openHost(page);
+  await openCustomize(page, 0);
+  const release = await holdRequest(page, draftFile);
+  const response = page.waitForResponse(draftFile);
+  const raised = button(versionSet(page), "Raised v2");
+  try {
+    await Promise.all([page.waitForRequest(draftFile), button(page, "Load file draft").click()]);
+    await raised.click();
+    await expect(save).toContainClass("pg-button-v2-raised");
+  } finally {
+    release();
+  }
+  const file = await response;
+  await file.finished();
+  await page.addScriptTag({ type: "module", url: file.url() });
+  await expect(raised).toHaveAttribute("aria-pressed", "true");
+  await expectDraft(page, 0);
+  await expect(save).toContainClass("pg-button-v2-raised");
+  await openCustomize(page, 0);
+  await expect(button(page, "Load file draft")).toBeEnabled();
 });
 
 test("a late file draft cannot undo Reset draft", async ({ page }) => {
@@ -369,7 +540,7 @@ test("a late file draft cannot undo Reset draft", async ({ page }) => {
   await page.goto(lab);
   await choose(page, "Button version", "v2 / raised");
   await button(page, "Apply to app preview").click();
-  await button(page, "Changes (1)").click();
+  await openCustomize(page, 1);
   const load = button(page, "Load file draft");
   const reset = button(page, "Reset draft");
   const upload = button(pane(page, "Right"), "Upload");
@@ -379,7 +550,7 @@ test("a late file draft cannot undo Reset draft", async ({ page }) => {
     await Promise.all([page.waitForRequest(draftFile), load.click()]);
     await expect(load).toBeDisabled();
     await reset.click();
-    await expect(button(page, "Changes (0)")).toBeVisible();
+    await expectDraft(page, 0);
     await expectOriginal(upload);
   } finally {
     release();
@@ -391,21 +562,21 @@ test("a late file draft cannot undo Reset draft", async ({ page }) => {
   await page.addScriptTag({ type: "module", url: file.url() });
   await expect(reset).toBeDisabled();
   await expect(load).toBeEnabled();
-  await expect(button(page, "Changes (0)")).toBeVisible();
+  await expectDraft(page, 0);
   await expectOriginal(upload);
 });
 
 test("a broken handoff stays visible through workspace startup until Escape", async ({ page }) => {
   await serveDraft(page, "{");
   await page.goto("/design-gallery.html?draft=file#lab/app/studio");
-  const changes = button(page, "Changes (0)");
+  const customize = await expectDraft(page, 0);
   const app = page.getByTitle("App Preview", { exact: true }).contentFrame();
   await expect(app.getByRole("tab", { name: /Search review/u })).toBeVisible({ timeout: 30_000 });
-  await expect(changes).toBeFocused();
+  await expect(customize).toBeFocused();
   await expect(page.getByRole("alert")).toContainText("Invalid JSON");
   await page.keyboard.press("Escape");
-  await expect(changes).toBeFocused();
-  await expect(changes).toHaveAttribute("aria-expanded", "false");
+  await expect(customize).toBeFocused();
+  await expect(customize).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("link", { name: "Back to components" }).click();
-  await expect(changes).toHaveAttribute("aria-expanded", "false");
+  await expect(customize).toHaveAttribute("aria-expanded", "false");
 });

@@ -5,8 +5,34 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # File experiments in Design Lab
 
-An agent can add a component version, choose a draft and hand off a preview by
-editing files here. Keep the shipped components and the catalogue unchanged.
+## Try a version set in one click
+
+From the repository root, run `pnpm --filter @tauminus/desktop dev:e2e`.
+Open [Compact v2 in Studio](http://localhost:1420/design-gallery.html?set=compact-v2#lab/app/studio)
+or [Raised v2 in Ten hosts](http://localhost:1420/design-gallery.html?set=raised-v2#lab/app/ten-hosts).
+If the server prints another origin, substitute it in the link.
+
+In **App Preview**, click a name under **Version set** to apply Button and
+Dialog together. Choose **Original** to see the unmodified product. Switch
+between **Studio** and **Ten hosts** under **Sample data** to try the same
+set in another workspace. Switching samples closes open forms.
+
+| Version set | File                                    | Button       | Dialog     |
+| ----------- | --------------------------------------- | ------------ | ---------- |
+| Compact v2  | [compact-v2.json](sets/compact-v2.json) | `v2/compact` | `v2/roomy` |
+| Compact v3  | [compact-v3.json](sets/compact-v3.json) | `v3/compact` | `v2/roomy` |
+| Raised v2   | [raised-v2.json](sets/raised-v2.json)   | `v2/raised`  | `v2/roomy` |
+
+Copy the URL to share the sample and set. Only App Preview reads `?set=`.
+Refreshing reopens the set. If the URL also contains `draft=file`, the set
+wins and the draft stays empty. An unknown set shows an error and the
+original styles. Choose **Original** to clear the error. **Original** and
+**My draft** both remove `set` from the URL.
+
+A plain launch starts with an empty draft. Choosing a named set leaves your
+draft intact and writes nothing to files or `localStorage`. To make your own
+combination, open **Customize** and change a component version. This selects
+**My draft**, which appears only while the draft has entries.
 
 ## Where files go
 
@@ -15,7 +41,11 @@ apps/desktop/playground/
   README.md
   targets.ts                   supported components and their declaring modules
   types.ts                     Experiment<"Button"> and other component props
-  draft.json                   one selection per component for a handoff
+  draft.json                   one-time import into My draft
+  sets/                        one JSON file per named set
+    compact-v2.json
+    compact-v3.json
+    raised-v2.json
   overrides.css                styles scoped to variant classes
   experiments/
     Button/
@@ -28,6 +58,17 @@ apps/desktop/playground/
       v2/
         roomy.tsx
 ```
+
+To add a named set, save a nonempty map in `playground/sets/<slug>.json`.
+Start the slug with a lowercase letter and use lowercase kebab-case. List
+one existing version per component, as in `compact-v2.json`.
+
+```json
+{ "Button": "v2/compact", "Dialog": "v2/roomy" }
+```
+
+Keep the shipped components and the catalogue unchanged. The dev server
+discovers saved files. Rebuild a static demo to pick up file edits.
 
 Name a file `experiments/<Component>/v<N>/<variant>.tsx`. Match component case
 exactly. Start versions at `v1` and skip leading zeros. Start variant names
@@ -89,25 +130,16 @@ of experiments.
 
 ## Preview and hand off a draft
 
-From the repository root, run `pnpm --filter @tauminus/desktop dev:e2e`.
-Use the printed origin for the paths below. The dev server discovers saved
-files. A static demo needs a new build to pick up file edits.
-
-1. Set [draft.json](draft.json) to the choices to review. The checked-in
-   example combines Button and Dialog. For the copy above, replace
-   `v2/compact` with `v4/compact`.
-
-   ```json
-   { "Button": "v2/compact", "Dialog": "v2/roomy" }
-   ```
-
+1. Use [draft.json](draft.json) for a one-time import. It uses the same
+   format as a named set. To try the copy above, replace `v2/compact` with
+   `v4/compact` in the draft.
 2. Send the paths and the revision or diff with the handoff. Open
    `/design-gallery.html?draft=file#lab/button` for the component or
    `/design-gallery.html?draft=file#lab/app/studio` for the sample workspace.
    The link reads the files served by that checkout. It consumes the query
    once so reloading starts clean. To load the file again, choose
-   **Changes → Load file draft**. A successful load replaces all applied
-   choices, including radius edits. A malformed JSON file or unknown selection
+   **Customize → Load file draft**. A successful load replaces your whole
+   draft, including radius edits. A malformed JSON file or unknown selection
    leaves the active draft unchanged.
 3. For a clean comparison open `/design-gallery.html#lab/button`. Choose
    **Compare → Edit right**. In **Properties → Button version**, try
@@ -118,22 +150,25 @@ files. A static demo needs a new build to pick up file edits.
 4. Check keyboard focus and activation. Enable **Disabled** and verify that
    Enter, Space and a click leave the count unchanged. Choose a corner radius
    and **Apply to app preview**. Apply **Dialog version → v2 / roomy** too.
-   **Changes (2)** counts components.
-5. In **App Preview → Ten hosts → Add host**, type a sample name. Press F6.
-   Open **Changes** to switch versions directly. Press Escape to close the
-   list, then the panel. Switch **Original** and **Preview** and check that
-   the same input keeps its value. Press F6 to return to it.
+   In both the Lab and App Preview, the accessible description of
+   **Customize** should read “2 components in your draft”.
+5. In **App Preview → Ten hosts → Add host**, type a sample name. Press F6
+   to focus **Original**. Tab to **My draft** (or **Compact v2** if the draft
+   is empty). Switch between **Original**, **Raised v2** and **My draft**.
+   Check that the same input keeps its value and F6 returns focus to it.
 
 ## Reset and verify
 
-- **Original** in the workspace temporarily hides every change. **Preview**
-  brings them back. The component picker’s **Original** removes just that version.
-- **Revert Button** clears Button's version and radius. **Reset right** also
-  restores that pane's example settings and action count.
-- **Reset draft** clears applied changes in memory. It keeps the experiment
-  files and `draft.json`. Use `{}` for an empty file draft. To retire an
-  experiment, remove its draft entry, its own file and its scoped rules.
-  Check **Changes** for invalid paths and the preview for load errors.
+- In **Customize**, choosing **Original** in a component picker removes
+  just that version. **Revert Button** clears Button's version and radius.
+  With only Dialog left, expect “1 component in your draft”.
+- In the component editor, **Reset right** also restores the pane's example
+  settings and action count.
+- **Reset draft** clears the in-memory draft. Check that **Customize** now
+  describes “No components in your draft”. All files stay intact. Use `{}`
+  for an empty file draft. To retire an experiment, remove its entries from
+  drafts and sets, its own file and its scoped rules. Check **Customize**
+  for invalid paths and the preview for load errors.
 
 From the repository root, run the checks below. The browser tests use the
 checked-in sample renderers and supply their own draft.
