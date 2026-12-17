@@ -88,6 +88,19 @@ it.each([
   expect(result.invalid).toEqual([`sets/${file}`]);
 });
 
+it("orders numbered sets by version and breaks ties by slug", () => {
+  const selection = '{"Button":"v2/compact"}';
+  const { sets } = loadSets(
+    {
+      "../../../playground/sets/compact-v10.json": selection,
+      "../../../playground/sets/compact-v2.json": selection,
+      "../../../playground/sets/compact-v02.json": selection,
+    },
+    found,
+  );
+  expect([...sets.keys()]).toEqual(["compact-v02", "compact-v2", "compact-v10"]);
+});
+
 it("publishes sets independently and expires a stalled import without changing old snapshots", async () => {
   vi.useFakeTimers();
   try {
