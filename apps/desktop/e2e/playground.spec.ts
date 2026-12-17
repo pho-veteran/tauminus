@@ -10,7 +10,7 @@ const pane = (page: Page, side: "Left" | "Right") =>
   page.getByTitle(side + " preview", { exact: true }).contentFrame();
 
 const tenHosts = "/design-gallery.html#lab/app/ten-hosts";
-const versionSet = (page: Page) => page.getByRole("group", { name: "Version set", exact: true });
+const versionSet = (page: Page) => button(page, "Version set");
 const appliedChanges = (page: Page) =>
   page.getByRole("region", { name: "Applied changes", exact: true });
 
@@ -42,6 +42,30 @@ async function choose(scope: Page | Locator, field: string, option: string) {
   const trigger = scope.getByLabel(field, { exact: true });
   await trigger.click();
   await trigger.page().getByRole("option", { name: option, exact: true }).click();
+}
+
+async function expectSet(page: Page, name: string) {
+  await expect(versionSet(page)).toHaveText(name);
+  await expect(versionSet(page)).toHaveAccessibleDescription(name);
+}
+
+async function openSets(page: Page) {
+  await versionSet(page).click();
+  const list = page.getByRole("listbox", { name: "Version set", exact: true });
+  await expect(list).toBeVisible();
+  return list;
+}
+
+async function chooseSet(page: Page, name: string) {
+  const list = await openSets(page);
+  await list.getByRole("option", { name, exact: true }).click();
+  await expectSet(page, name);
+}
+
+async function expectNoDraftOption(page: Page) {
+  const list = await openSets(page);
+  await expect(list.getByRole("option", { name: "My draft", exact: true })).toHaveCount(0);
+  await list.press("Escape");
 }
 
 async function expectDraft(page: Page, size: 0 | 1 | 2) {
@@ -97,19 +121,21 @@ test("a named set link survives refresh and switching samples without creating a
 }) => {
   const studio = "/design-gallery.html?set=compact-v2#lab/app/studio";
   await page.goto(studio);
-  const sets = versionSet(page);
   const samples = page.getByRole("group", { name: "Sample data", exact: true });
-  await expect(sets.getByRole("button")).toContainText([
+  const list = await openSets(page);
+  await expect(list.getByRole("option")).toContainText([
     "Original",
     "Compact v2",
     "Compact v3",
     "Raised v2",
   ]);
+  await expect(list.getByRole("option", { selected: true })).toHaveText("Compact v2");
+  await list.press("Escape");
   await expect(button(page, "Preview")).toHaveCount(0);
   await expect(button(samples, "Studio")).toHaveAttribute("aria-pressed", "true");
   const app = page.getByTitle("App Preview", { exact: true }).contentFrame();
   async function expectCompact() {
-    await expect(button(sets, "Compact v2")).toHaveAttribute("aria-pressed", "true");
+    await expectSet(page, "Compact v2");
     await expectDraft(page, 0);
     const { dialog, save } = await openHost(page);
     await expect(save).toContainClass("pg-button-v2-compact");
@@ -129,7 +155,7 @@ test("a named set link survives refresh and switching samples without creating a
   await expect(hosts.locator('[role="treeitem"][aria-level="1"]')).toHaveCount(10);
   const { dialog, save } = await expectCompact();
   expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
-  await button(sets, "Original").click();
+  await chooseSet(page, "Original");
   await expect(page).toHaveURL(tenHosts);
   await expectOriginal(save);
   await expectOriginal(dialog);
@@ -140,11 +166,9 @@ test("a named set takes priority over a file handoff and keeps My draft separate
 }) => {
   await serveDraft(page, '{"Button":"v2/compact"}');
   await page.goto("/design-gallery.html?set=raised-v2&draft=file#lab/app/ten-hosts");
-  const sets = versionSet(page);
-  const mine = button(sets, "My draft");
   await expect(page).toHaveURL("/design-gallery.html?set=raised-v2#lab/app/ten-hosts");
-  await expect(button(sets, "Raised v2")).toHaveAttribute("aria-pressed", "true");
-  await expect(mine).toHaveCount(0);
+  await expectSet(page, "Raised v2");
+  await expectNoDraftOption(page);
   const { dialog, save } = await openHost(page);
   await expect(save).toContainClass("pg-button-v2-raised");
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
@@ -153,19 +177,17 @@ test("a named set takes priority over a file handoff and keeps My draft separate
   await openCustomize(page, 0);
   await choose(appliedChanges(page), "Button version", "v2 / compact");
   await expectDraft(page, 1);
-  await expect(mine).toHaveAttribute("aria-pressed", "true");
+  await expectSet(page, "My draft");
   await expect(page).toHaveURL(tenHosts);
   await expect(save).toContainClass("pg-button-v2-compact");
   await expectOriginal(dialog);
 
-  await button(sets, "Compact v3").click();
-  await expect(button(sets, "Compact v3")).toHaveAttribute("aria-pressed", "true");
+  await chooseSet(page, "Compact v3");
   await expect(page).toHaveURL("/design-gallery.html?set=compact-v3#lab/app/ten-hosts");
   await expect(save).toContainClass("pg-button-v3-compact");
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
   await expectDraft(page, 1);
-  await mine.click();
-  await expect(mine).toHaveAttribute("aria-pressed", "true");
+  await chooseSet(page, "My draft");
   await expect(page).toHaveURL(tenHosts);
   await expect(save).toContainClass("pg-button-v2-compact");
   await expectOriginal(dialog);
@@ -179,17 +201,68 @@ test("a set link outside App Preview leaves the component example unchanged", as
   await expectOriginal(button(pane(page, "Right"), "Upload"));
 });
 
+test("an arriving set preserves the highlighted keyboard choice", async ({ page }) => {
+  const file = "**/playground/sets/compact-v2.json*";
+  const release = await holdRequest(page, file);
+  const list = page.getByRole("listbox", { name: "Version set", exact: true });
+  try {
+    await Promise.all([
+      page.waitForRequest(file),
+      page.goto("/design-gallery.html?set=raised-v2#lab/app/ten-hosts", {
+        waitUntil: "domcontentloaded",
+      }),
+    ]);
+    await expectSet(page, "Raised v2");
+    await openSets(page);
+    await list.press("Home");
+    await list.press("c");
+    await expect(list.getByRole("option", { name: "Compact v3" })).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(list.getByRole("option", { name: "Compact v2" })).toBeVisible();
+  await list.press("Enter");
+  await expectSet(page, "Compact v3");
+  await expect(page).toHaveURL("/design-gallery.html?set=compact-v3#lab/app/ten-hosts");
+});
+
+test("a delayed set response cannot replace a newer selection", async ({ page }) => {
+  const file = "**/playground/sets/compact-v2.json*";
+  const release = await holdRequest(page, file);
+  try {
+    await Promise.all([
+      page.waitForRequest(file),
+      page.goto("/design-gallery.html?set=compact-v2#lab/app/ten-hosts", {
+        waitUntil: "domcontentloaded",
+      }),
+    ]);
+    await expect(page.getByRole("status")).toContainText("compact-v2");
+    await chooseSet(page, "Raised v2");
+  } finally {
+    release();
+  }
+
+  const list = await openSets(page);
+  await expect(list.getByRole("option", { name: "Compact v2", exact: true })).toBeVisible();
+  await expect(list.getByRole("option", { selected: true })).toHaveText("Raised v2");
+  await list.press("Escape");
+  await expectSet(page, "Raised v2");
+  await expect(page).toHaveURL("/design-gallery.html?set=raised-v2#lab/app/ten-hosts");
+  const { dialog, save } = await openHost(page);
+  await expect(save).toContainClass("pg-button-v2-raised");
+  await expect(dialog).toContainClass("pg-dialog-v2-roomy");
+});
+
 test("an unavailable set file leaves the workspace and other sets usable", async ({ page }) => {
   await page.route("**/playground/sets/compact-v2.json*", (route) =>
     route.fulfill({ status: 404 }),
   );
   await page.goto("/design-gallery.html?set=compact-v2#lab/app/ten-hosts");
-  const sets = versionSet(page);
   await expect(page.getByRole("alert")).toContainText("Showing Original");
-  await expect(button(sets, "Original")).toHaveAttribute("aria-pressed", "true");
+  await expectSet(page, "Original");
   const { dialog, save } = await openHost(page);
   await expectOriginal(save);
-  await button(sets, "Raised v2").click();
+  await chooseSet(page, "Raised v2");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(save).toContainClass("pg-button-v2-raised");
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
@@ -200,8 +273,8 @@ test("an empty set reports a broken link instead of applying the file draft", as
   await page.goto("/design-gallery.html?set=&draft=file#lab/app/ten-hosts");
   await expect(page.getByRole("alert")).toContainText("Showing Original");
   await expectDraft(page, 0);
-  await expect(button(versionSet(page), "Original")).toHaveAttribute("aria-pressed", "true");
-  await button(versionSet(page), "Original").click();
+  await expectSet(page, "Original");
+  await chooseSet(page, "Original");
   await expect(page).toHaveURL(tenHosts);
 });
 
@@ -210,7 +283,7 @@ test("an unsupported version set can be cleared with Original", async ({ page })
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("missing");
   await expect(alert).toContainText("Original");
-  await button(versionSet(page), "Original").click();
+  await chooseSet(page, "Original");
   await expect(alert).toHaveCount(0);
   await expect(page).toHaveURL(tenHosts);
   await expectDraft(page, 0);
@@ -333,12 +406,12 @@ test("reapplying Button keeps Dialog and toggling Original preserves the same in
   await expect(save).toHaveCSS("border-radius", "4px");
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
   const expectSameName = await fillHostName(dialog);
-  await button(page, "Original").click();
+  await chooseSet(page, "Original");
   await expectOriginal(save);
   await expectOriginal(dialog);
   await expect(save).toHaveCSS("border-radius", "6px");
   await expectSameName();
-  await button(versionSet(page), "My draft").click();
+  await chooseSet(page, "My draft");
   await expect(save).toContainClass("pg-button-v3-compact");
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
   await expectSameName();
@@ -351,7 +424,7 @@ test("reapplying Button keeps Dialog and toggling Original preserves the same in
   await expect(dialog).toContainClass("pg-dialog-v2-roomy");
   await button(page, "Reset draft").click();
   await expectDraft(page, 0);
-  await expect(button(versionSet(page), "My draft")).toHaveCount(0);
+  await expectNoDraftOption(page);
   await expectOriginal(dialog);
   await expectOriginal(save);
 });
@@ -517,10 +590,9 @@ test("a newer version set takes priority over a late file draft", async ({ page 
   await openCustomize(page, 0);
   const release = await holdRequest(page, draftFile);
   const response = page.waitForResponse(draftFile);
-  const raised = button(versionSet(page), "Raised v2");
   try {
     await Promise.all([page.waitForRequest(draftFile), button(page, "Load file draft").click()]);
-    await raised.click();
+    await chooseSet(page, "Raised v2");
     await expect(save).toContainClass("pg-button-v2-raised");
   } finally {
     release();
@@ -528,7 +600,7 @@ test("a newer version set takes priority over a late file draft", async ({ page 
   const file = await response;
   await file.finished();
   await page.addScriptTag({ type: "module", url: file.url() });
-  await expect(raised).toHaveAttribute("aria-pressed", "true");
+  await expectSet(page, "Raised v2");
   await expectDraft(page, 0);
   await expect(save).toContainClass("pg-button-v2-raised");
   await openCustomize(page, 0);

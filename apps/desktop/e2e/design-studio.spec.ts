@@ -58,11 +58,13 @@ test("Studio restores four agent terminals and keeps the selected tab across com
   const logs = app.getByRole("tab", { name: /Query log/u });
   await logs.click();
   await expect(terminals).toContainText("GET /search");
-  const versions = page.getByRole("group", { name: "Version set", exact: true });
+  const versions = page.getByRole("button", { name: "Version set", exact: true });
   const add = app.getByRole("button", { name: "Add host", exact: true });
   const compare = async (name: string) => {
-    await versions.getByRole("button", { name, exact: true }).click();
-    await expect(versions.getByRole("button", { pressed: true })).toHaveAccessibleName(name);
+    await versions.click();
+    await page.getByRole("option", { name, exact: true }).click();
+    await expect(versions).toHaveText(name);
+    await expect(versions).toHaveAccessibleDescription(name);
     await expect(logs).toHaveAttribute("aria-selected", "true");
     await expect(hosts.getByRole("treeitem", { selected: true })).toHaveAccessibleName("Synapse");
     await expect(terminals).toContainText("GET /search");

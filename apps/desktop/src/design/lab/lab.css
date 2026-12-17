@@ -161,28 +161,29 @@
   color: var(--tm-muted);
 }
 .lab-sets {
+  flex: 0 1 300px;
+}
+.lab-sets .tm-select {
   flex: 1;
-  justify-content: center;
+  min-width: 0;
 }
-.lab-sets .lab-toggle {
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  scroll-padding: 4px;
+.tm-select-list[aria-label="Version set"] .tm-trunc {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: var(--tm-space-1);
 }
-.lab-sets .tm-btn {
-  flex: none;
+.lab-sets .tm-select:focus {
+  outline: var(--tm-focus-ring);
+  outline-offset: 2px;
 }
 .lab-workspace .lab-toggle .tm-btn {
   padding-inline: var(--tm-space-2);
-}
-.lab-sets .tm-btn[aria-pressed="true"] {
-  color: var(--tm-accent);
 }
 .lab-workspace .lab-bar {
   padding-block: 6px;
   flex-wrap: wrap;
 }
-@media (width < 1160px) {
+@media (width < 960px) {
   .lab-workspace .lab-bar {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -857,8 +858,7 @@
     padding-inline: 4px;
     gap: 2px;
   }
-  .lab-workspace .lab-draft > .tm-btn .tm-btn-text,
-  .lab-workspace .lab-sets strong {
+  .lab-workspace .lab-draft > .tm-btn .tm-btn-text {
     display: none;
   }
   .lab-workspace .lab-draft > .tm-btn svg {

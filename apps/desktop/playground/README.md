@@ -5,17 +5,20 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # File experiments in Design Lab
 
-## Try a version set in one click
+## Choose a version set
 
 From the repository root, run `pnpm --filter @tauminus/desktop dev:e2e`.
 Open [Compact v2 in Studio](http://localhost:1420/design-gallery.html?set=compact-v2#lab/app/studio)
 or [Raised v2 in Ten hosts](http://localhost:1420/design-gallery.html?set=raised-v2#lab/app/ten-hosts).
 If the server prints another origin, substitute it in the link.
 
-In **App Preview**, click a name under **Version set** to apply Button and
-Dialog together. Choose **Original** to see the unmodified product. Switch
-between **Studio** and **Ten hosts** under **Sample data** to try the same
-set in another workspace. Switching samples closes open forms.
+Each link opens **App Preview** with the set already applied. To switch sets,
+open **Version set** and choose an option. The selector shows the current
+choice. Each named set applies Button and Dialog together. Choose **Original**
+to see the unmodified product.
+
+Use **Studio** and **Ten hosts** under **Sample data** to try the same set
+in another workspace. Switching samples closes open forms.
 
 | Version set | File                                    | Button       | Dialog     |
 | ----------- | --------------------------------------- | ------------ | ---------- |
@@ -60,7 +63,9 @@ apps/desktop/playground/
 ```
 
 To add a named set, save a nonempty map in `playground/sets/<slug>.json`.
-Start the slug with a lowercase letter and use lowercase kebab-case. List
+Start the slug with a lowercase letter and use lowercase kebab-case.
+The menu labels `original.json` and `my-draft.json` as **Original (set)**
+and **My draft (set)** so they remain distinct from the built-in choices. List
 one existing version per component, as in `compact-v2.json`.
 
 ```json
@@ -153,9 +158,10 @@ of experiments.
    In both the Lab and App Preview, the accessible description of
    **Customize** should read “2 components in your draft”.
 5. In **App Preview → Ten hosts → Add host**, type a sample name. Press F6
-   to focus **Original**. Tab to **My draft** (or **Compact v2** if the draft
-   is empty). Switch between **Original**, **Raised v2** and **My draft**.
-   Check that the same input keeps its value and F6 returns focus to it.
+   to focus **Version set**. Press Enter to open the list, then Home and
+   Enter to choose **Original**. Reopen the list to try **Raised v2**, then
+   **My draft**. With the list closed, press F6 again. Check that focus
+   returns to the same input and the name is unchanged.
 
 ## Reset and verify
 

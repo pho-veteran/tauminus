@@ -10,7 +10,7 @@ for styles and [tokens.css](../apps/desktop/src/design/tokens.css) for values.
 | Start with | Where to look |
 |---|---|
 | Foundations | [Tokens](#tokens) for colour roles, spacing, typography, density and motion. [Primitives](#primitives) for icons. |
-| App Preview | [Compare version sets in one click](#compare-changes-in-the-workspace) or try a custom draft. |
+| App Preview | [Compare version sets](#compare-changes-in-the-workspace) or try a custom draft. |
 | Controls | [Button and IconButton](#button-disabled), [Pill and Spinner](#saving), [fields and other primitives](#primitives) and their [CSS classes](#component-classes). |
 | Interaction patterns | [Explain an unavailable action](#button-disabled), [show work in progress](#saving) or [return focus from a menu](#host-row). |
 | Feature components | [SFTP transfer steps and Guard Helper](#button-disabled) own their reasons. [HostTree](#host-row) owns host navigation. |
@@ -224,7 +224,7 @@ pnpm --filter @tauminus/desktop e2e e2e/tree-menus.spec.ts -g "mouse and keyboar
 
 1. The test seeds `/` with [TEN_HOSTS](../apps/desktop/e2e/fixtures/data.ts#L90-L96)
    before navigation, the same seed as [ten-hosts](../apps/desktop/e2e/fixtures/scenarios.ts#L82-L92).
-   In App Preview, F6 moves focus from the terminal to **Original**. Tab
+   In App Preview, F6 moves focus from the terminal to **Version set**. Tab
    through the toolbar to **This computer** in the tree and use Down to
    reach **dev-box**.
 2. The host starts open. Left collapses it, Right expands it and another
@@ -279,12 +279,18 @@ build and the four desktop and phone captures.
 
 ## Compare changes in the workspace
 
-**Try a set in one click.** Open [Compact v2 in Studio](http://localhost:1420/design-gallery.html?set=compact-v2#lab/app/studio)
+**Open a set directly.** Try [Compact v2 in Studio](http://localhost:1420/design-gallery.html?set=compact-v2#lab/app/studio)
 or [Raised v2 in Ten hosts](http://localhost:1420/design-gallery.html?set=raised-v2#lab/app/ten-hosts).
-In **App Preview**, choose **Compact v2**, **Compact v3** or **Raised v2**
-under **Version set**. Each button applies its Button and Dialog versions
-immediately. Choose **Original** for the unmodified product. These choices
-leave your custom draft intact.
+In **App Preview**, **Version set** shows the current choice. Open the list
+and choose **Compact v2**, **Compact v3** or **Raised v2** to apply Button
+and Dialog together. Choose **Original** for the unmodified product. These
+choices leave your custom draft intact.
+
+Press F6 in the workspace to focus **Version set**. Press Enter to open the
+list. Use Up and Down to move, Home and End to jump to the first and last
+options, or type the start of a name. Press Enter to apply the highlighted
+option or Escape to cancel. With the list closed, press F6 on **Version set**
+to return to the workspace.
 
 Under **Sample data**, switch between [Studio](http://localhost:1420/design-gallery.html#lab/app/studio)
 with its [agent workspaces](../apps/desktop/e2e/fixtures/studio.ts) and
@@ -297,8 +303,8 @@ Refreshing reopens the set. Choosing **Original** or **My draft** removes
 
 **Try your own combination.** A plain launch starts with an empty draft.
 **Customize** in both the Lab and App Preview describes how many components
-are in your draft. **My draft** appears under **Version set** once you have
-applied a change.
+are in your draft. **My draft** appears in the **Version set** list once
+you have applied a change.
 
 1. Open [Button](http://localhost:1420/design-gallery.html#lab/button).
    In the inspector, choose `--tm-radius-sm` for **Button corner radius**
@@ -309,11 +315,10 @@ applied a change.
    applies the version and radius together.
    The feature still supplies labels, actions and availability.
 2. Open **App Preview → Ten hosts → Add host**. On a phone, open **Hosts**
-   before **Add host**. Type a sample name. Press F6 to focus **Original**.
-   Tab reaches **My draft** next, or **Compact v2** when the draft is empty.
-   Compare **Original** and **My draft** in the same open dialog. Press F6
-   again or choose **Return to workspace** (shown as **F6** on a phone)
-   to resume editing. Full-screen dialogs keep square corners.
+   before **Add host**. Type a sample name. Use **Version set** to compare
+   **Original** and **My draft** in the same open dialog. Press F6 from
+   the selector or choose **Return to workspace** (shown as **F6** on a
+   phone) to resume editing. Full-screen dialogs keep square corners.
 3. Check the accessible description of **Customize** for “2 components in your draft”.
    Open it and change a version to switch to **My draft**. Choose
    **Revert Button** or **Revert Dialog** to reset one component, or **Reset draft**
