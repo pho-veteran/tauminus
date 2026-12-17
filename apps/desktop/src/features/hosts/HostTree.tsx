@@ -938,7 +938,7 @@ interface RowProps {
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
   onPointerDown?: (event: ReactPointerEvent<HTMLElement>) => void;
   consumeSuppressedClick?: () => boolean;
-  /** A host other than the one in use: the row steps back to 65%. */
+  /** Rows on other hosts use quieter text until hover or focus. */
   dimmed?: boolean;
   /** The pointer entered (`true`) or left the row. */
   onPointed?: (on: boolean) => void;
@@ -1070,8 +1070,9 @@ function Item({
         // its current tab carry the selection.
         (current || (selected && expanded !== true)) && "bg-select",
         disabledReason && "text-faint",
-        "transition-opacity motion-reduce:transition-none",
-        dimmed && "opacity-65 focus-within:opacity-100 focus:opacity-100",
+        dimmed &&
+          row.kind !== "place" &&
+          (row.kind === "project" ? "not-focus-within:text-faint" : "not-focus-within:text-muted"),
         HEIGHT[row.level],
         "pointer-coarse:h-[44px]",
         className,
@@ -1269,7 +1270,7 @@ function HostRow({
       description={description}
       expanded={row.open}
       onActivate={onToggle}
-      className="text-[13px]"
+      className="text-[13px] text-foreground"
       trailing={
         <span data-row-status className="flex min-w-0 items-center pl-1">
           {status ??
@@ -1301,7 +1302,7 @@ function HostRow({
       ) : (
         <OsMark host={host} localOs={localOs} systems={systems} />
       )}
-      <span className="min-w-0 truncate font-normal text-foreground" data-tip={hostTip(host)}>
+      <span className="min-w-0 truncate font-normal" data-tip={hostTip(host)}>
         {label}
       </span>
       {tag && (
@@ -1349,7 +1350,7 @@ function ProjectRow({
       expanded={row.open}
       selected={selected}
       onActivate={onSelect}
-      className="text-[13px]"
+      className={cx("text-[13px]", selected ? "text-foreground" : "text-text-2")}
       rowActions={
         // The tabs' arrow sits before the row's More button, as in the reference.
         <button
@@ -1365,11 +1366,7 @@ function ProjectRow({
       }
     >
       <ProjectIcon store={avatars} id={project.id} path={project.path} />
-      <span
-        className={cx("min-w-0 truncate font-normal", selected ? "text-foreground" : "text-text-2")}
-      >
-        {project.name}
-      </span>
+      <span className="min-w-0 truncate font-normal">{project.name}</span>
       {herdr && (
         <Marker kind="herdr" text={herdr}>
           <HerdrMark size={12} />

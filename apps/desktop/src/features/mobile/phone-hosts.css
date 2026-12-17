@@ -91,7 +91,7 @@
   text-align: start;
 }
 .tm-phone-host-tab[aria-current="page"] {
-  color: var(--tm-primary);
+  color: var(--tm-accent);
 }
 .tm-phone-host-empty {
   padding: 12px 4px;
@@ -100,7 +100,7 @@
 .tm-phone-host-empty button {
   margin-inline-start: 8px;
   min-height: 44px;
-  color: var(--tm-primary);
+  color: var(--tm-accent);
 }
 .tm-phone-host-add {
   justify-content: center;
@@ -184,4 +184,7 @@
   flex: 1;
   min-width: 0;
   min-height: 44px;
+}
+.tm-phone-host-search input::placeholder {
+  color: var(--tm-dim);
 }

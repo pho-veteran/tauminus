@@ -110,6 +110,9 @@ to `aria-describedby` and exposes `data-reason` to
 The name stays intact. Clearing `disabled` removes that explanation.
 Activation resumes when both flags are false. The outline uses
 `--tm-focus-ring` and the tip uses `--tm-tooltip-bg` and `--tm-tooltip-fg`.
+An unavailable Button uses a dashed border and opaque `--tm-dim` text on
+`--tm-bg`. Its keyboard shortcut inherits the label color. A busy Button
+keeps its variant and spinner.
 
 **Compare callers.** The [gallery Upload](../apps/desktop/src/design/gallery.tsx#L46-L58)
 always passes `disabled` and “Connect the host first”. The same Button
@@ -344,7 +347,7 @@ The work area sits on the window color, and each pane is a rounded card with an
 | `--tm-select`, `--tm-hover`, `--tm-pressed` | Selected, hovered and pressed rows and controls |
 | `--tm-off`, `--tm-stage`, `--tm-scroll`, `--tm-scroll-hover` | Switch off state, canvas behind the terminal, scrollbar thumb |
 | `--tm-line`, `--tm-line-strong` | Hairlines; strong for control borders |
-| `--tm-text`, `--tm-text2`, `--tm-muted`, `--tm-dim` | Text levels. Text, secondary and muted keep 4.5:1 on every surface; dim, the faint level for disabled text and meta lines, keeps 3:1 |
+| `--tm-text`, `--tm-text2`, `--tm-muted`, `--tm-dim` | Primary text keeps 7:1 on the four base surfaces. Secondary text, muted text and dim metadata keep at least 4.5:1, including on selected rows and tinted fields. |
 | `--tm-accent`, `--tm-accent-soft`, `--tm-on-accent` | Selection and links, tint, text on accent |
 | `--tm-primary`, `--tm-on-primary` | Primary buttons; hover and press brighten or darken the same color with a filter |
 | `--tm-green`, `--tm-amber`, `--tm-red`, `--tm-sky` | State |
@@ -384,10 +387,11 @@ The palette, the scales and the size of each control follow the UI reference
 disagree, the reference wins and this file is brought in line with it.
 Keep explicit project decisions such as the field focus treatment above.
 Record the case and open decision before changing a conflicting baseline.
-For example, I11 asks for 4.5:1 on every surface, while the
-[contrast test](../apps/desktop/src/app/theme-contrast.test.ts#L110-L118)
-uses 3:1 for `--tm-dim`. Whether dim metadata needs the higher threshold
-remains open.
+[I11](plan/requirements.md) includes small metadata and unavailable
+Button labels. Use `--tm-dim` for the quietest text and `--tm-accent` for
+links on panes. Fading an entire row also fades its tags and shortcuts.
+Check the [rendered combinations](design-verification.md#desktop-reader-and-contrast-observations)
+as well as the [token pairs](../apps/desktop/src/app/theme-contrast.test.ts).
 
 Fonts are Geist (UI) and JetBrains Mono (code and terminal), bundled through
 fontsource, so the app never fetches a font.
@@ -477,8 +481,9 @@ clamp the box 8 px inside the window (`design/position.ts`).
   (`surface-3`, `r-md`) with no outline; "+" follows the last tab, and the
   24 px Pane layout button sits in the same row. A shared pane uses the share
   teal (`--tm-share`).
-- Sidebar: host and project names use weight 400 at 13 px; secondary sidebar
-  text is 12 px. Host tags are mono 11 px, weight 500, on a 16 px line with
+- Sidebar: host and project names use weight 400 at 13 px. Inactive hosts use
+  `--tm-muted` and their projects use `--tm-dim` until hover or focus.
+  Secondary sidebar text is 12 px. Host tags are mono 11 px, weight 500, on a 16 px line with
   0 5 px padding and no border. Neutral is muted text on an 8% text tint;
   red, amber and green use their token on a 14% tint; blue uses
   `--tm-accent` and purple `--tm-syn-kw`. Buttons inside a settings page are

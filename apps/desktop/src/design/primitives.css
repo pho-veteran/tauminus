@@ -154,11 +154,11 @@
     border-color: var(--tm-primary);
     color: var(--tm-on-primary);
   }
-  .tm-btn-primary:hover:not([aria-disabled="true"]) {
+  .tm-btn-primary:hover:not(:disabled, [aria-disabled="true"]) {
     background: var(--tm-primary);
     filter: brightness(1.07);
   }
-  .tm-btn-primary:active:not([aria-disabled="true"]) {
+  .tm-btn-primary:active:not(:disabled, [aria-disabled="true"]) {
     background: var(--tm-primary);
     filter: brightness(0.93);
   }
@@ -180,11 +180,12 @@
     border-color: transparent;
     color: var(--tm-muted);
   }
-  /* Unavailable reads as off, never as a faded color. A busy button keeps its look. */
-  /* Unavailable: the reference only fades the button, whatever its kind. */
+  /* A dashed edge marks unavailable actions without fading the label or shortcut. */
   .tm-btn:disabled,
   .tm-btn[aria-disabled="true"]:not([aria-busy="true"]) {
-    opacity: 0.5;
+    color: var(--tm-dim);
+    background: var(--tm-bg);
+    border: 1px dashed var(--tm-line-strong);
     filter: none;
     cursor: not-allowed;
   }
@@ -200,7 +201,6 @@
   .tm-btn kbd {
     flex-shrink: 0;
     color: inherit;
-    opacity: 0.75;
     font-family: var(--tm-font-mono);
     font-size: var(--tm-fs-2xs);
   }

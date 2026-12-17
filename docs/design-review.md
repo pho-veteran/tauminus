@@ -34,10 +34,11 @@ reason in each. If either use is missing, say what you could not verify.
 
 Check [keyboard access, named icons, status text and unavailable actions](plan/requirements.md)
 (`24-R1`, `24-R3`, `24-R4`). Keep focus visible and respect reduced motion.
-Use [tokens](design.md#tokens) in both themes. `I11` calls for 4.5:1 text
-contrast. The [token tests](../apps/desktop/src/app/theme-contrast.test.ts)
-check `--tm-dim` at 3:1. Record that distinction and check the rendered pair
-before claiming it meets the requirement.
+Use [tokens](design.md#tokens) in both themes. I11 requires at least 4.5:1
+for dim metadata, placeholders and unavailable Button labels. Run the
+[token tests](../apps/desktop/src/app/theme-contrast.test.ts) and check
+[rendered text](design-verification.md#desktop-reader-and-contrast-observations)
+with the actual background, including focus fills and ancestor opacity.
 
 **If a case is missing**, choose **Back to search**. Try this with the
 unknown case `#lab/sftp-next-review`.
