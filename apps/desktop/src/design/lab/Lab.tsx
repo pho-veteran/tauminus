@@ -9,7 +9,16 @@ import { applyTheme } from "@/app/theme.ts";
 import { Button, IconButton, TooltipLayer } from "../index.ts";
 import { FileCode, Layers, PanelLeft, PaneLayout } from "../icons.tsx";
 import { Catalogue, Evidence, hostStory, useCatalogue } from "./Catalogue.tsx";
-import type { Draft } from "./draft.ts";
+import { VersionChoice } from "./Choice.tsx";
+import { fromFile, type Draft } from "./draft.ts";
+import {
+  display,
+  families,
+  useVersions,
+  loadDraft,
+  versionLabel,
+  type PreviewFrame,
+} from "./versions.ts";
 import { Editor } from "./Editor.tsx";
 import { defaults, Example, examples, type Settings } from "./Example.tsx";
 import { mountWorkspace, Workspace } from "./workspace.tsx";
@@ -19,10 +28,57 @@ import "./preview.css";
 const appRoute = "#lab/app/studio";
 const tenHosts = "#lab/app/ten-hosts";
 
-function Changes({ draft, update }: { draft: Draft; update: (next: Draft) => void }) {
-  const [expanded, setExpanded] = useState(false);
+const experiments = import.meta.env.MODE === "e2e";
+
+async function fileDraft() {
+  try {
+    return { draft: fromFile(await loadDraft()), error: "" };
+  } catch (error) {
+    return {
+      draft: {},
+      error:
+        error instanceof SyntaxError ? "Invalid JSON in playground/draft.json." : String(error),
+    };
+  }
+}
+
+function Changes({
+  draft,
+  update,
+  app,
+  problem,
+  setProblem,
+}: {
+  draft: Draft;
+  update: (next: Draft, replace?: boolean) => void;
+  app: boolean;
+  problem: string;
+  setProblem: (message: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(Boolean(problem));
   const changes = useRef<HTMLButtonElement>(null);
+  const { invalid, found } = useVersions();
   const count = Object.keys(draft).length;
+  const [loadingDraft, setLoadingDraft] = useState<Draft>();
+  const loading = loadingDraft === draft;
+  const latest = useRef<Draft | null>(draft);
+  useLayoutEffect(() => {
+    latest.current = draft;
+    return () => {
+      latest.current = null;
+    };
+  }, [draft]);
+  useEffect(() => {
+    if (problem) changes.current?.focus();
+  }, [problem]);
+  async function load() {
+    setLoadingDraft(draft);
+    const next = await fileDraft();
+    if (latest.current !== draft) return;
+    setLoadingDraft(undefined);
+    if (!next.error) update(next.draft, true);
+    setProblem(next.error);
+  }
   return (
     <>
       <div
@@ -30,14 +86,27 @@ function Changes({ draft, update }: { draft: Draft; update: (next: Draft) => voi
         role="group"
         aria-label="Draft changes"
         onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+          // The project's Select moves focus to a portalled listbox while open.
+          if (
+            event.relatedTarget?.id &&
+            event.target.getAttribute("aria-controls") === event.relatedTarget.id
+          )
+            return;
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setExpanded(false);
+            setProblem("");
+          }
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
+            setProblem("");
             setExpanded(false);
             changes.current?.focus();
           }
-          if (event.key === "F6") setExpanded(false);
+          if (event.key === "F6") {
+            setProblem("");
+            setExpanded(false);
+          }
         }}
       >
         <Button
@@ -45,18 +114,22 @@ function Changes({ draft, update }: { draft: Draft; update: (next: Draft) => voi
           variant="ghost"
           ref={changes}
           aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
+          onClick={() => {
+            setExpanded(!expanded);
+            setProblem("");
+          }}
         >
           Changes ({count})
         </Button>
         {expanded && (
           <section aria-label="Applied changes" className="lab-changes" tabIndex={-1}>
-            {(["Button", "Dialog"] as const).map(
+            {families.map(
               (family) =>
                 draft[family] && (
                   <div className="lab-row" key={family}>
-                    <span>{family} corner radius</span>
-                    <code>{draft[family]}</code>
+                    <strong>{family}</strong>
+                    {draft[family]?.version && <code>{versionLabel(draft[family].version)}</code>}
+                    {draft[family]?.radius && <code>{draft[family].radius}</code>}
                     <Button
                       size="sm"
                       onClick={() => {
@@ -71,16 +144,64 @@ function Changes({ draft, update }: { draft: Draft; update: (next: Draft) => voi
                   </div>
                 ),
             )}
-            {!count && <p>Choose a radius in Button or Dialog to start a draft.</p>}
-            <p>Only corner radii carry over. Reloading clears the draft.</p>
-            <Button
-              variant="ghost"
-              disabled={!count}
-              reason="The draft is empty"
-              onClick={() => update({})}
-            >
-              Reset draft
-            </Button>
+            {!count && (
+              <p>
+                {experiments
+                  ? "Select a component version or change a corner radius to start a draft."
+                  : "Choose a radius in Button or Dialog to start a draft."}
+              </p>
+            )}
+            {app && found.size > 0 && (
+              <div className="lab-picker">
+                {families.map((family) => (
+                  <VersionChoice
+                    key={family}
+                    family={family}
+                    value={draft[family]?.version ?? ""}
+                    onChange={(version) => {
+                      const next = { ...draft };
+                      const radius = draft[family]?.radius;
+                      if (version) next[family] = { ...draft[family], version };
+                      else if (radius) next[family] = { radius };
+                      else delete next[family];
+                      update(next);
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            {experiments && (
+              <p>
+                Load <code>playground/draft.json</code> to replace this draft. Reset keeps your
+                files.
+              </p>
+            )}
+            {invalid.length > 0 && (
+              <p role="alert">Check experiment paths in {invalid.join(", ")}.</p>
+            )}
+            {problem && <p role="alert">{problem}</p>}
+            <div className="lab-row">
+              {experiments && (
+                <Button
+                  variant="secondary"
+                  disabled={loading}
+                  reason="Loading draft"
+                  onClick={() => {
+                    void load();
+                  }}
+                >
+                  Load file draft
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                disabled={!count && !loading}
+                reason="The draft is empty"
+                onClick={() => update({}, true)}
+              >
+                Reset draft
+              </Button>
+            </div>
           </section>
         )}
       </div>
@@ -88,13 +209,15 @@ function Changes({ draft, update }: { draft: Draft; update: (next: Draft) => voi
   );
 }
 
-function Lab() {
+function Lab({ initial }: { initial: Awaited<ReturnType<typeof fileDraft>> }) {
   const [route, setRoute] = useState(location.hash);
-  const [draft, setDraft] = useState<Draft>({});
+  const [draft, setDraft] = useState<Draft>(initial.draft);
+  const [problem, setProblem] = useState(initial.error);
+  const [reset, setReset] = useState(0);
   const [back, setBack] = useState("");
   const [open, setOpen] = useState(false);
-  const { catalogue, retry } = useCatalogue();
   const app = route === appRoute || route === tenHosts;
+  const { catalogue, retry } = useCatalogue(!app || Boolean(back));
   const page = app ? back : route;
   const selected = examples.find(
     ({ id }) => page === "#lab/" + id || (page === "#lab" && id === "button"),
@@ -155,7 +278,20 @@ function Lab() {
   }, [app, page]);
 
   // Keep the focused change action mounted when only the sample frame switches.
-  const changes = <Changes key={app ? "workspace" : route} draft={draft} update={setDraft} />;
+  const changes = (
+    <Changes
+      key={app ? "workspace" : route}
+      draft={draft}
+      update={(next, replace) => {
+        setDraft(next);
+        if (replace) setReset((revision) => revision + 1);
+        setProblem("");
+      }}
+      app={app}
+      problem={problem}
+      setProblem={setProblem}
+    />
+  );
   return (
     <>
       <TooltipLayer />
@@ -199,6 +335,7 @@ function Lab() {
             example={selected}
             draft={draft}
             apply={setDraft}
+            reset={reset}
             evidence={<Evidence catalogue={catalogue} id={selected.key} />}
           />
         ) : (
@@ -263,6 +400,12 @@ export function mountLab(root: HTMLElement) {
   const hash = location.hash;
   if (hash.startsWith("#preview/")) {
     window.addEventListener("hashchange", () => location.reload());
+    const frame: PreviewFrame | null = window.frameElement;
+    const refresh = () => {
+      display(frame?.versions ?? {});
+    };
+    window.addEventListener("lab-versions", refresh);
+    refresh();
   }
   if (hash === "#preview/ten-hosts" || hash === "#preview/studio") {
     void mountWorkspace(root);
@@ -298,5 +441,21 @@ export function mountLab(root: HTMLElement) {
         </a>
       </p>,
     );
-  else view.render(<Lab />);
+  else {
+    const url = new URL(location.href);
+    const load = experiments && url.searchParams.get("draft") === "file";
+    if (load) {
+      // Consume a handoff link once. Reload still starts with an empty draft.
+      url.searchParams.delete("draft");
+      history.replaceState(history.state, "", url);
+    }
+    if (load) {
+      view.render(
+        <p className="lab-message" role="status">
+          Loading draft…
+        </p>,
+      );
+      void fileDraft().then((initial) => view.render(<Lab initial={initial} />));
+    } else view.render(<Lab initial={{ draft: {}, error: "" }} />);
+  }
 }

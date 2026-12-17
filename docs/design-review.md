@@ -4,6 +4,8 @@ Start with the user's words in the [design guide](design.md). Agree on the
 stopping point before editing anything. An explanation needs links, an
 experiment stays in the Lab and a proposal needs a decision. Product work
 and publication each need explicit approval.
+For a [file experiment](../apps/desktop/playground/README.md), record both
+version paths in the review handoff.
 
 **Cite both the fixture and a separate production caller**, even for a
 read-only answer. For a blocked action, give the label, condition and
@@ -98,7 +100,9 @@ Open `/design-gallery.html#lab/button-disabled` at 1440 × 900 with a fine
 pointer, light system theme and normal motion. **Compare** opens with
 Right selected. Record both widths with **Fit pane** selected. Leave the
 left preset untouched. Use the inspector for settings and the previews
-for interaction.
+for interaction. Wait for both Upload buttons before testing keyboard focus.
+If the frame was still loading, return to **Edit right** and repeat the two
+Tab presses.
 
 1. Choose **Edit right** above the pane. In **Properties**, set **Label**
    to “Upload selected project files”.

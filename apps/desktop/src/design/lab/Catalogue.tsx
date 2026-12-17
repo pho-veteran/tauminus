@@ -96,10 +96,10 @@ async function read(name: string) {
   return response.json();
 }
 
-export function useCatalogue() {
+export function useCatalogue(enabled: boolean) {
   const [data, setData] = useState<Data | null>();
   useEffect(() => {
-    if (data !== undefined) return undefined;
+    if (!enabled || data !== undefined) return undefined;
     let active = true;
     void Promise.all([read("inventory"), read("guides")])
       .then(([inventory, guides]: [Omit<Data, "guides">, Guide[]]) => {
@@ -120,7 +120,7 @@ export function useCatalogue() {
     return () => {
       active = false;
     };
-  }, [data]);
+  }, [data, enabled]);
   return { catalogue: data, retry: () => setData(undefined) };
 }
 

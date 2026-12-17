@@ -223,7 +223,9 @@ test("a reload and a normal workspace launch cannot inherit the Lab draft", asyn
   await expect(workspace(page).getByRole("treeitem", { name: "dev-box" })).toBeVisible();
   await page.reload();
   const changes = page.getByRole("button", { name: "Changes (0)" });
-  const hint = page.getByText("Choose a radius in Button or Dialog to start a draft.");
+  const hint = page.getByText(
+    "Select a component version or change a corner radius to start a draft.",
+  );
   await expect(changes).toBeVisible();
   await expect(hint).toBeHidden();
   await changes.click();

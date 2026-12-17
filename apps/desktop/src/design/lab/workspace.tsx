@@ -79,6 +79,7 @@ export function Workspace({
   back: string;
   children: React.ReactNode;
 }) {
+  const [notice, setNotice] = useState("");
   const [preview, setPreview] = useState(true);
   const frame = useRef<HTMLIFrameElement>(null);
   const original = useRef<HTMLButtonElement>(null);
@@ -87,7 +88,7 @@ export function Workspace({
 
   function apply() {
     const doc = frame.current?.contentDocument;
-    if (doc) setAppearance(doc, preview ? draft : {});
+    if (doc) setAppearance(doc, preview ? draft : {}, setNotice);
   }
 
   const resume = useCallback(() => {
@@ -98,7 +99,7 @@ export function Workspace({
 
   useEffect(() => {
     const doc = frame.current?.contentDocument;
-    if (doc) setAppearance(doc, preview ? draft : {});
+    if (doc) setAppearance(doc, preview ? draft : {}, setNotice);
   }, [preview, draft]);
 
   useEffect(() => {
@@ -109,9 +110,11 @@ export function Workspace({
       }
     };
     window.addEventListener("keydown", returnKey);
-    original.current?.focus();
-    // Initial focus is provisional until the user chooses a toolbar control.
-    toolbarFocus.current = null;
+    // A failed handoff has already focused Changes so Escape can dismiss it.
+    if (!toolbarFocus.current) {
+      original.current?.focus();
+      toolbarFocus.current = null;
+    }
     return () => window.removeEventListener("keydown", returnKey);
   }, [resume]);
 
@@ -172,6 +175,14 @@ export function Workspace({
           Return to workspace
         </Button>
       </header>
+      {notice && (
+        <div className="lab-notice" role={notice.startsWith("Loading") ? "status" : "alert"}>
+          <span>{notice}</span>
+          <Button variant="ghost" size="sm" onClick={() => setNotice("")}>
+            Dismiss
+          </Button>
+        </div>
+      )}
       {/* oxlint-disable-next-line react/iframe-missing-sandbox -- The local e2e entry needs scripts and same-origin focus and style access. */}
       <iframe
         ref={frame}

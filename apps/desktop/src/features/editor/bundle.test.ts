@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 
 import type { LRLanguage } from "@codemirror/language";
-import { type Rolldown, build, normalizePath } from "vite";
+import { type Rolldown, build, normalizePath, preprocessCSS } from "vite";
 import { expect, test } from "vitest";
 import { grammarTables } from "../../../scripts/grammar-tables.ts";
 import { compareGrants, shippedCommands } from "../../../scripts/bundle-grants.ts";
@@ -236,14 +236,37 @@ test.each([
 );
 
 async function buildFiles(root: string, configFile: string | false) {
+  // Inlined constants and CSS @imports can lose their source paths in the output.
+  const playground = normalizePath(join(root, "playground")) + "/";
+  const playgroundInputs = new Set<string>();
   const result = await build({
     root,
     configFile,
     logLevel: "silent",
+    plugins: [
+      {
+        name: "playground-inputs",
+        enforce: "pre",
+        transform: {
+          order: "pre",
+          filter: { id: /\/playground\/|\.css$/u },
+          async handler(code, id) {
+            if (id.startsWith(playground)) playgroundInputs.add(id);
+            if (!id.endsWith(".css") || !code.includes("@import")) return;
+            const { deps } = await preprocessCSS(code, id, this.environment.config);
+            for (const dep of deps ?? []) {
+              const path = normalizePath(dep);
+              if (path.startsWith(playground)) playgroundInputs.add(path);
+            }
+          },
+        },
+      },
+    ],
     build: { write: false },
   });
   const outputs = Array.isArray(result) ? result : [result];
-  return outputs.flatMap((output) => ("output" in output ? output.output : []));
+  const files = outputs.flatMap((output) => ("output" in output ? output.output : []));
+  return { files, playgroundInputs };
 }
 
 // The editor, capabilities and Design Lab checks share one production build.
@@ -253,13 +276,13 @@ function productionFiles() {
 }
 
 async function productionChunks() {
-  return (await productionFiles()).filter((item): item is Chunk => item.type === "chunk");
+  return (await productionFiles()).files.filter((item): item is Chunk => item.type === "chunk");
 }
 
 const DEV_ONLY =
-  /(?:^|\/)(?:design-gallery\.html\b|design-catalogue\/|e2e\/fixtures\/|src\/design\/(?:gallery\.|lab\/)|src\/ipc\/fake[.-])/u;
+  /(?:^|\/)(?:design-gallery\.html\b|design-catalogue\/|playground\/|e2e\/fixtures\/|src\/design\/(?:gallery\.|lab\/)|src\/ipc\/fake[.-])/u;
 
-function assertNoLab(files: Awaited<ReturnType<typeof buildFiles>>) {
+function assertNoLab({ files, playgroundInputs }: Awaited<ReturnType<typeof buildFiles>>) {
   for (const file of files) {
     const sources =
       file.type === "chunk"
@@ -274,16 +297,20 @@ function assertNoLab(files: Awaited<ReturnType<typeof buildFiles>>) {
     const text = file.type === "chunk" ? file.code : Buffer.from(file.source).toString();
     const match =
       /design-gallery\.html|#lab\b|--lab-[\w-]+|(?:tm-|data-)(?:design-)?lab\b[\w-]*/u.exec(text) ??
-      (file.fileName.endsWith(".css") && /\.(?:design-)?lab\b[\w-]*/u.exec(text));
+      /\bplayground\/[\w./-]+/u.exec(text) ??
+      (file.fileName.endsWith(".css") && /\.(?:(?:design-)?lab\b[\w-]*|pg-[\w-]+)/u.exec(text));
     if (match) throw new Error(file.fileName + " includes " + match[0]);
+  }
+  if (playgroundInputs.size) {
+    throw new Error("Production build includes " + [...playgroundInputs].join(", "));
   }
 }
 
-test("the desktop release excludes the gallery, Design Lab, fixtures and scoped styles", async () => {
-  const files = await productionFiles();
-  expect(files.some((file) => file.fileName === "index.html")).toBe(true);
-  expect(files.some((file) => file.fileName.endsWith(".css"))).toBe(true);
-  assertNoLab(files);
+test("the desktop release excludes Design Lab, its gallery, playground and fixtures", async () => {
+  const release = await productionFiles();
+  expect(release.files.some((file) => file.fileName === "index.html")).toBe(true);
+  expect(release.files.some((file) => file.fileName.endsWith(".css"))).toBe(true);
+  assertNoLab(release);
 }, 600_000);
 
 async function buildFixture(sources: Record<string, string>) {
@@ -306,47 +333,79 @@ test.each([
   ["src/design/lab/preset.js", "export const preset = 1"],
   ["e2e/fixtures/data.js", "export const seed = 1"],
   ["design-catalogue/guides.json", '[{"id":"saving"}]'],
+  ["playground/experiments/Button/v2/compact.tsx", "export default () => null"],
+  ["playground/draft.json", '{"Button":"v2/compact"}'],
 ])("the release check names a lazy import of %s", async (path, source) => {
-  const files = await buildFixture({
+  const release = await buildFixture({
     "index.html": fixtureEntry,
     "bridge.js": `window.load = () => import("./${path}")`,
     [path]: source,
   });
-  expect(files.some((file) => file.type === "chunk" && file.isDynamicEntry)).toBe(true);
-  expect(() => assertNoLab(files)).toThrow(path);
+  expect(release.files.some((file) => file.type === "chunk" && file.isDynamicEntry)).toBe(true);
+  expect(() => assertNoLab(release)).toThrow(path);
 });
 
-test("the release check names a Lab stylesheet imported through another module", async () => {
-  const files = await buildFixture({
+test("the release check names an indirectly imported playground helper", async () => {
+  const release = await buildFixture({
     "index.html": fixtureEntry,
-    "bridge.js": 'import "./src/design/lab/only.css"',
-    "src/design/lab/only.css": ".example { display: grid }",
+    "bridge.js": 'import "./panel.js"',
+    "panel.js": 'import { radius } from "./playground/helpers/theme/radius.ts"; window.r = radius',
+    "playground/helpers/theme/radius.ts": "export const radius = 12",
   });
-  expect(() => assertNoLab(files)).toThrow("src/design/lab/only.css");
+  expect(() => assertNoLab(release)).toThrow("playground/helpers/theme/radius.ts");
 });
+
+test.each([
+  [".tm-btn { border-radius: 12px }", "playground/overrides.css"],
+  [".pg-button-v2-compact { display: grid }", ".pg-button-v2-compact"],
+])("the release check catches an inlined playground rule %s", async (rule, marker) => {
+  const release = await buildFixture({
+    "index.html": fixtureEntry,
+    "bridge.js": 'import "./product.css"',
+    "product.css": '@import "./theme.css";',
+    "theme.css": '@import "./playground/overrides.css";',
+    "playground/overrides.css": rule,
+  });
+  expect(() => assertNoLab(release)).toThrow(marker);
+});
+
+test.each(["src/design/lab/only.css", "playground/overrides.css"])(
+  "the release check names %s imported through another module",
+  async (path) => {
+    const release = await buildFixture({
+      "index.html": fixtureEntry,
+      "bridge.js": `import "./${path}"`,
+      [path]: ".example { display: grid }",
+    });
+    expect(() => assertNoLab(release)).toThrow(path);
+  },
+);
 
 test.each([
   [".tm-lab-panel { display: grid }", "tm-lab-panel"],
   [".tm-btn { border-radius: var(--lab-button-radius) }", "--lab-button-radius"],
   [".tm-dialog { border-radius: var(--lab-dialog-radius) }", "--lab-dialog-radius"],
 ])("the release check names the product CSS that absorbed %s", async (rule, marker) => {
-  const files = await buildFixture({
+  const release = await buildFixture({
     "index.html": fixtureEntry,
     "bridge.js": 'import "./product.css"',
     "product.css": '@import "./src/design/lab/preview.css"; .tm-btn { display: inline-flex }',
     "src/design/lab/preview.css": rule,
   });
-  const css = files.find((file) => file.fileName.endsWith(".css"));
+  const css = release.files.find((file) => file.fileName.endsWith(".css"));
   if (!css) throw new Error("Missing emitted stylesheet");
-  expect(() => assertNoLab(files)).toThrow(`${css.fileName} includes ${marker}`);
+  expect(() => assertNoLab(release)).toThrow(`${css.fileName} includes ${marker}`);
 });
 
-test("the release check names HTML that links to the development gallery", async () => {
-  const files = await buildFixture({
-    "index.html": '<a href="/design-gallery.html">Gallery</a>',
-  });
-  expect(() => assertNoLab(files)).toThrow("index.html includes design-gallery.html");
-});
+test.each(["design-gallery.html", "playground/draft.json"])(
+  "the release check names HTML that links to %s",
+  async (path) => {
+    const release = await buildFixture({
+      "index.html": `<a href="/${path}">Gallery</a>`,
+    });
+    expect(() => assertNoLab(release)).toThrow("index.html includes " + path);
+  },
+);
 
 test("the main capability grants exactly the commands used by the shipped desktop", async () => {
   const chunks = await productionChunks();

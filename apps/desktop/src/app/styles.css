@@ -4,6 +4,7 @@
  */
 
 @import "tailwindcss";
+@source not "../../playground";
 @import "../design/tokens.css";
 @import "../design/primitives.css";
 /* Match phone-layout.ts so desktop redraws skip phone portal selectors. */

@@ -276,8 +276,10 @@ build and the four desktop and phone captures.
    In the inspector, choose `--tm-radius-sm` for **Button corner radius**
    and select **Apply to app preview**. In the same tab, open
    [Dialog](http://localhost:1420/design-gallery.html#lab/dialog) and apply
-   `--tm-radius-xl` for **Dialog corner radius**. Only the radius choices
-   carry over. The feature still supplies labels, actions and availability.
+   `--tm-radius-xl` for **Dialog corner radius**. If you select a
+   [file experiment](../apps/desktop/playground/README.md), **Apply to app preview**
+   applies the version and radius together.
+   The feature still supplies labels, actions and availability.
 2. Open **App Preview**. It starts in [Studio](http://localhost:1420/design-gallery.html#lab/app/studio)
    with [sample agent workspaces](../apps/desktop/e2e/fixtures/studio.ts).
    Choose **Ten hosts** for **dev-box** and **Home**, or **Studio** to
@@ -288,13 +290,14 @@ build and the four desktop and phone captures.
    **Preview** to compare styles in the same open dialog. Press F6
    again or choose **Return to workspace** (shown as **F6** on a phone)
    to resume editing. Full-screen dialogs keep square corners.
-4. Open **Changes (n)**, where *n* counts the applied edits. Choose
-   **Revert Button** or **Revert Dialog** to remove one radius, or **Reset draft**
+4. Open **Changes (n)**, where *n* counts changed components. Pick another
+   version here to compare it in the open workspace. Choose
+   **Revert Button** or **Revert Dialog** to reset one component, or **Reset draft**
    to clear both. Reloading the page also clears the draft.
 
 Choose **Back to components** (the back arrow on a phone). **Reset right**
-restores the Right pane's preset. For Button or Dialog it also removes that
-component's applied radius, leaving the other component's change intact.
+restores the Right pane's preset and removes that component's applied changes.
+Other components keep their changes.
 
 See the tests for [Studio tabs](../apps/desktop/e2e/design-studio.spec.ts#L37-L71),
 [form focus](../apps/desktop/e2e/design-lab-app.spec.ts#L138-L178) and
