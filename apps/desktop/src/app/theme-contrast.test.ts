@@ -78,8 +78,8 @@ function contrast(fg: Rgba, bg: Rgba): number {
 }
 
 function rule(rulename: string): Map<string, string> {
-  const body = Array.from(primitives.matchAll(/([^{}]+)\{([^{}]+)\}/gu)).find(([, selectors]) =>
-    selectors?.split(",").some((s) => s.trim() === rulename),
+  const body = Array.from(primitives.matchAll(/([^{}]+)\{([^{}]+)\}/gu)).find(
+    ([, selectors]) => selectors?.trim() === rulename,
   )?.[2];
   if (!body) throw new Error(`primitives.css has no ${rulename} rule`);
   return new Map(
@@ -112,9 +112,11 @@ describe.each([".dark", ".light"])("%s", (selector) => {
   test.each(SURFACES)("text levels read on %s", (surface) => {
     const bg = color(surface);
     expect(contrast(color("--tm-text"), bg)).toBeGreaterThanOrEqual(7);
-    expect(below(["--tm-text2", "--tm-muted"], bg, 4.5)).toEqual([]);
-    // Dim is the reference's faint level (disabled text, meta lines): 3:1, as large text.
-    expect(below(["--tm-dim"], bg, 3)).toEqual([]);
+    expect(below(["--tm-text2", "--tm-muted", "--tm-dim"], bg, 4.5)).toEqual([]);
+    expect(contrast(color("--tm-dim"), bg)).toBeLessThan(contrast(color("--tm-muted"), bg));
+    for (const state of ["--tm-hover", "--tm-pressed"]) {
+      expect(contrast(color("--tm-dim"), solid(state, surface))).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   test.each(SURFACES)("state and status colors read on %s", (surface) => {
@@ -128,6 +130,7 @@ describe.each([".dark", ".light"])("%s", (selector) => {
 
   test("selection keeps text readable", () => {
     expect(contrast(color("--tm-text"), color("--tm-select"))).toBeGreaterThanOrEqual(7);
+    expect(contrast(color("--tm-dim"), color("--tm-select"))).toBeGreaterThanOrEqual(4.5);
   });
 
   test("buttons, chips and banners keep their text readable", () => {
@@ -150,7 +153,7 @@ describe.each([".dark", ".light"])("%s", (selector) => {
 
   test("the rendered primary button uses the pair that is tested", () => {
     const rest = rule(".tm-btn-primary");
-    const hover = rule('.tm-btn-primary:hover:not([aria-disabled="true"])');
+    const hover = rule('.tm-btn-primary:hover:not(:disabled, [aria-disabled="true"])');
     const text = color(rest.get("color") ?? "missing color");
     expect(rest.get("background")).toBe("--tm-primary");
     // Hover keeps the color and brightens it, as the reference does.

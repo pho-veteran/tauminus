@@ -8,6 +8,7 @@ import { Button } from "@/design/Button.tsx";
 import { Dialog } from "@/design/Dialog.tsx";
 import { Info } from "@/design/icons.tsx";
 import { Menu } from "@/design/Menu.tsx";
+import { across, must } from "@/design/test-support.tsx";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -285,7 +286,7 @@ describe("HostTree", () => {
   });
 
   it("gives hosts the bright text and projects the secondary one, both in the regular weight", async () => {
-    await show();
+    await show({ selectedProject: "ui" });
     const root = getComputedStyle(document.documentElement);
     expect(root.getPropertyValue("--tm-text")).not.toBe(root.getPropertyValue("--tm-text2"));
     const hostName = page.getByText("web", { exact: true }).element();
@@ -338,19 +339,24 @@ describe("HostTree", () => {
     ]);
   });
 
-  it("steps hosts other than the one in use back to 65%, and brings one back under the pointer or focus", async () => {
-    await show();
-    const opacity = (name: string) => getComputedStyle(item(name).element()).opacity;
+  it("dims inactive host and project labels without fading the row, until hover or focus", async () => {
+    const { screen } = await show();
+    await page.getByText("This computer", { exact: true }).hover();
+    const label = (name: string) =>
+      getComputedStyle(screen.getByText(name, { exact: true }).element()).color;
+    const normal = probe("--tm-text");
+    const muted = probe("--tm-muted");
     // The selected project is on This computer.
-    await expect.poll(() => opacity("web")).toBe("0.65");
-    expect(opacity("api")).toBe("0.65");
-    expect(opacity("This computer")).toBe("1");
+    expect(getComputedStyle(item("web").element()).opacity).toBe("1");
+    await expect.poll(() => label("web")).toBe(muted);
+    expect(label("api")).toBe(probe("--tm-dim"));
+    expect(label("This computer")).toBe(normal);
     await page.getByText("db", { exact: true }).hover();
-    await expect.poll(() => opacity("db")).toBe("1");
-    expect(opacity("web")).toBe("0.65");
+    await expect.poll(() => label("db")).toBe(normal);
+    expect(label("web")).toBe(muted);
     await userEvent.unhover(page.getByRole("tree"));
     item("web").element().focus();
-    await expect.poll(() => opacity("web")).toBe("1");
+    await expect.poll(() => label("web")).toBe(normal);
   });
 
   it("shows a prod tag, a neutral status and the row buttons on hover or focus", async () => {
@@ -505,6 +511,22 @@ describe("HostTree", () => {
       .element(item(PLACE_LABEL.none))
       .toHaveAccessibleDescription("These tabs run on web and belong to no project there");
     await expect.element(item("title ssh")).toHaveAttribute("aria-level", "3");
+  });
+
+  it("keeps the Missing project warning and its label red on an inactive host", async () => {
+    const reason = "The project of these tabs was removed";
+    await show({
+      tabs: [...TABS, { id: "lost", host: "web", project: "removed" }],
+      missingReason: reason,
+    });
+    await page.getByText("This computer", { exact: true }).hover();
+    const missing = item(PLACE_LABEL.missing);
+    await expect.element(missing).toHaveAccessibleDescription(reason);
+    const icon = must(missing.element().querySelector("svg"));
+    const label = missing.getByText(PLACE_LABEL.missing).element();
+    const red = across(() => probe("--tm-red"));
+    expect(across(() => getComputedStyle(icon).color)).toEqual(red);
+    expect(across(() => getComputedStyle(label).color)).toEqual(red);
   });
 
   it("says when a revealed tab has no row", async () => {

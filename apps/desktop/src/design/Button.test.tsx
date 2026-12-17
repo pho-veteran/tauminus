@@ -8,7 +8,7 @@ import { render } from "vitest-browser-react";
 import { unnamedButtons } from "./audit.ts";
 import { Button, IconButton, Spinner } from "./Button.tsx";
 import { More } from "./icons.tsx";
-import { across, html, must, resetTheme, setTheme, THEMES } from "./test-support.tsx";
+import { across, html, must, resetTheme, setTheme, THEMES, token } from "./test-support.tsx";
 
 afterEach(() => {
   resetTheme();
@@ -183,6 +183,30 @@ describe("accessible names", () => {
 
 describe("Button in both themes", () => {
   for (const theme of THEMES) {
+    it(`keeps disabled labels and shortcuts at full contrast in ${theme}`, async () => {
+      setTheme(theme);
+      const screen = await render(
+        <>
+          {(["primary", "secondary", "danger", "ghost"] as const).map((variant) => (
+            <Button key={variant} variant={variant} disabled kbd="Ctrl+U">
+              Upload
+            </Button>
+          ))}
+        </>,
+      );
+      const buttons = screen.getByRole("button").elements();
+      expect(buttons).toHaveLength(4);
+      for (const button of buttons) {
+        const style = getComputedStyle(button);
+        expect(style.backgroundColor).toBe(token("--tm-bg"));
+        expect(style.filter).toBe("none");
+        for (const part of [button, ...button.children]) {
+          expect(getComputedStyle(part).color).toBe(token("--tm-dim"));
+          expect(getComputedStyle(part).opacity).toBe("1");
+        }
+      }
+    });
+
     it(`mounts every variant with the ${theme} class`, async () => {
       setTheme(theme);
       const screen = await render(

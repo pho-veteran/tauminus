@@ -2,9 +2,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { expect, test } from "@playwright/test";
+import { bootScenario } from "./fixtures/index.ts";
 import { expectPhoneDialogBounds } from "./phone-controls.ts";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+test("phone host actions use the text accent on a dark pane", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await bootScenario(page, "ten-hosts");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page
+    .getByRole("navigation", { name: "Workspace views" })
+    .getByRole("button", { name: "Hosts" })
+    .tap();
+  const host = page.getByRole("region", { name: "build-mac", exact: true });
+  const add = host.getByRole("button", { name: "Add project", exact: true });
+  const accent = await add.evaluate((el) => getComputedStyle(el).getPropertyValue("--tm-accent"));
+  await expect(add).toHaveCSS("color", accent);
+});
 
 function visibleAboveKeyboard(element: Element): boolean {
   const { top, bottom, left, width } = element.getBoundingClientRect();

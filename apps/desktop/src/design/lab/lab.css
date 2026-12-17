@@ -914,11 +914,8 @@
   color: var(--tm-muted);
 }
 .lab-bar .tm-btn-ghost[aria-disabled="true"] {
-  opacity: 1;
-  border: 1px dashed var(--tm-line-strong);
-}
-.lab-bar kbd {
-  opacity: 1;
+  color: var(--tm-muted);
+  background: transparent;
 }
 :is(.lab-appearance, .lab-variants) .tm-btn-primary {
   filter: none;

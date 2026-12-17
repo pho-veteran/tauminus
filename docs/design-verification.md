@@ -167,13 +167,12 @@ a screen reader and record its version, the browser and what it announced.
   hover, 40 px coarse targets, visible fields and reachable actions with the
   software keyboard. Record device, native webview and input methods actually
   exercised. Mark any limits of desktop Chromium emulation.
-- [ ] Compare I11 in [requirements](plan/requirements.md) with the
+- [ ] Verify [I11](plan/requirements.md) with the
   [guide](design.md#tokens) and [contrast tests](../apps/desktop/src/app/theme-contrast.test.ts).
-  I11 says 4.5:1 for text on every surface. On background, rail, pane and
-  elevated surfaces the tests require 7:1 for `--tm-text`, 4.5:1 for
-  `--tm-text2` and `--tm-muted`, and the guide's 3:1 exception for
-  `--tm-dim` (disabled text and meta lines). Record the owner's disposition
-  of the discrepancy. Preserve the thresholds.
+  Require 7:1 for `--tm-text` and at least 4.5:1 for `--tm-text2`,
+  `--tm-muted` and `--tm-dim` on the window, rail, pane and elevated surfaces.
+  Check dim text on selection, hover and press fills too. Compare System
+  under both OS preferences with explicit Light and Dark.
 - [ ] Run `pnpm --filter @tauminus/desktop test src/features/editor/bundle.test.ts`
   to isolate the [release checks](../apps/desktop/src/features/editor/bundle.test.ts).
   Inspect all production chunks including lazy imports, HTML and CSS for the
@@ -235,12 +234,24 @@ text and background token pair and an underline for both **Primary** and
 both themes. Include placeholders, the empty draft, selected results and
 the **F6** hint. Account for opacity and filters on ancestors.
 
-The product still needs a separate I11 decision. Examples in the unchanged
-`ten-hosts` workspace include the light **Filter files** placeholder (3.82:1),
-light selected project metadata (3.91:1) and dark phone **Add project**
-(3.99:1). The shared unavailable Upload example measured 3.30:1 in light
-mode. Keep these findings separate from the dim-text exception and from
-the Lab's own controls. No product token or contrast threshold changed.
+I11 applies to dim metadata and unavailable Button text. Check the actual
+**Upload** label in the gallery and in `#lab/button-disabled`. In the
+`ten-hosts` workspace check the Inspector filter at rest and on focus,
+the project path, inactive host rows and the shortcut in Search commands.
+At 390 × 844 open Hosts and check the search hint and **Add project** on
+build-mac. Use the unrounded ratios for the 4.5:1 threshold.
+
+Chromium 159 on Windows produced these ratios against the base at
+`f4c178ea`. The values include the background fills and opacity of the
+ancestors. Upload gave the same results in System and the explicit palettes.
+
+| Rendered text | Light before | Light after | Dark before | Dark after |
+| --- | ---: | ---: | ---: | ---: |
+| Upload, unavailable | 3.30 | 6.10 | 4.55 | 6.86 |
+| Filter files | 3.83 | 5.02 | 3.93 | 5.84 |
+| Filter files, focused | 3.54 | 4.63 | 3.55 | 5.28 |
+| Inactive project, pipelines | 3.90 | 5.77 | 5.18 | 6.69 |
+| Add project, phone | 5.61 | 6.03 | 3.99 | 9.08 |
 
 ## Review matrix
 
